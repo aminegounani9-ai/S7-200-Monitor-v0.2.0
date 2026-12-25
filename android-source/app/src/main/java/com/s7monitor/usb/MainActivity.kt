@@ -49,7 +49,6 @@ class MainActivity : Activity() {
     private var ppiClient: S7PpiReadClient? = null
     private var previousInputs: ByteArray? = null
     private var previousOutputs: ByteArray? = null
-    private val changeHistory = mutableListOf<String>()
     private var pendingCsv = ""
     private lateinit var historyDb: IoHistoryDb
     private val permissionAction = "com.s7monitor.usb.USB_PERMISSION"
@@ -386,9 +385,6 @@ class MainActivity : Activity() {
         val changed = !inputs.contentEquals(previousInputs ?: ByteArray(0)) ||
             !outputs.contentEquals(previousOutputs ?: ByteArray(0))
         if (changed) {
-            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-            val row = "$stamp,\${inputs.joinToString("") { "%02X".format(it.toInt() and 0xFF) }},\${outputs.joinToString("") { "%02X".format(it.toInt() and 0xFF) }}"
-            if (changeHistory.size < 5000) changeHistory.add(row)
             try {
                 historyDb.add(inputs, outputs)
             } catch (error: Exception) {
@@ -518,7 +514,7 @@ class MainActivity : Activity() {
                 contentResolver.openOutputStream(data.data!!)?.use { it.write(pendingCsv.toByteArray(Charsets.UTF_8)) }
                 Toast.makeText(this, tr("CSV exporté", "CSV exported"), Toast.LENGTH_SHORT).show()
             } catch (error: Exception) {
-                Toast.makeText(this, "CSV ERROR: \${error.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "CSV ERROR: " + (error.message ?: "unknown"), Toast.LENGTH_LONG).show()
             }
         }
     }
