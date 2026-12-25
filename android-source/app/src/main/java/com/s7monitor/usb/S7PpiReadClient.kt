@@ -21,15 +21,18 @@ class S7PpiReadClient(
         val request = s7Header(0x01, nextSequence(), 8, 0) +
             byteArrayOf(0xF0.toByte(), 0x00) + u16(1) + u16(1) + u16(240)
         val response = transport.exchangePpi(request, station, localStation, 700)
-        require(response.size >= 20 && u8(response[0]) == 0x32 && u8(response[1]) == 0x03) {
+        require(response.size >= 18 && u8(response[0]) == 0x32 && u8(response[1]) == 0x03) {
             "PLC did not return a valid S7 Setup Communication response"
         }
-        require(u8(response[12]) == 0xF0 && u8(response[13]) == 0x00) {
+        val errorClass = u8(response[8])
+        val errorCode = u8(response[9])
+        require(errorClass == 0 && errorCode == 0) {
+            "S7 setup rejected (error class 0x${errorClass.toString(16)}, code 0x${errorCode.toString(16)})"
+        }
+        require(u8(response[10]) == 0xF0 && u8(response[11]) == 0x00) {
             "Unexpected S7 setup response parameters"
         }
-        val error = (u8(response[10]) shl 8) or u8(response[11])
-        require(error == 0) { "S7 setup rejected (error 0x${error.toString(16)})" }
-        negotiatedPduLength = ((u8(response[18]) shl 8) or u8(response[19])).coerceIn(64, 240)
+        negotiatedPduLength = ((u8(response[16]) shl 8) or u8(response[17])).coerceIn(64, 240)
         connected = true
     }
 
@@ -52,10 +55,15 @@ class S7PpiReadClient(
         require(response.size >= 16 && u8(response[0]) == 0x32 && u8(response[1]) == 0x03) {
             "Invalid S7 read response"
         }
-        require(response[12] == 0x04.toByte() && response[13] == 0x01.toByte()) {
+        val errorClass = u8(response[8])
+        val errorCode = u8(response[9])
+        require(errorClass == 0 && errorCode == 0) {
+            "S7 read rejected (error class 0x${errorClass.toString(16)}, code 0x${errorCode.toString(16)})"
+        }
+        require(response[10] == 0x04.toByte() && response[11] == 0x01.toByte()) {
             "PLC returned an unexpected READ AREA response"
         }
-        val dataStart = 12 + u16At(response, 6)
+        val dataStart = 10 + u16At(response, 6)
         require(dataStart + 4 <= response.size) { "Truncated S7 read data" }
         val returnCode = u8(response[dataStart])
         require(returnCode == 0xFF) {
