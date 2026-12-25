@@ -1,4 +1,5 @@
 name: Build Android APK
+
 on:
   workflow_dispatch:
   push:
@@ -10,26 +11,35 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
+
       - name: Extract Android project
         run: |
           unzip -q S7-200-Monitor-Android-Project.zip
           test -f S7-200-Monitor/settings.gradle.kts
           test -f S7-200-Monitor/app/src/main/java/com/s7monitor/usb/MainActivity.kt
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - uses: android-actions/setup-android@v3
-      - name: Install Android SDK platform
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Configure Android SDK
+        run: |
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
       - name: Build debug APK
         working-directory: S7-200-Monitor
-        run: gradle assembleDebug
+        run: |
+          gradle --version
+          gradle assembleDebug --no-daemon
+
       - uses: actions/upload-artifact@v4
         with:
           name: S7-200-Monitor-debug-apk
