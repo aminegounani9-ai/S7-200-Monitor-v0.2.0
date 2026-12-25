@@ -22,6 +22,24 @@ jobs:
           test -f S7-200-Monitor/settings.gradle.kts
           test -f S7-200-Monitor/app/src/main/java/com/s7monitor/usb/MainActivity.kt
 
+      - name: Align Java and Kotlin JVM targets
+        run: |
+          cat >> S7-200-Monitor/app/build.gradle.kts <<'GRADLE'
+          
+          android {
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+          
+          tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          GRADLE
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
