@@ -24,10 +24,10 @@ class S7PpiReadClient(
         require(response.size >= 20 && u8(response[0]) == 0x32 && u8(response[1]) == 0x03) {
             "PLC did not return a valid S7 Setup Communication response"
         }
-        require(u8(response[10]) == 0xF0 && u8(response[11]) == 0x00) {
+        require(u8(response[12]) == 0xF0 && u8(response[13]) == 0x00) {
             "Unexpected S7 setup response parameters"
         }
-        val error = (u8(response[10]) shl 8) or u8(response[11])
+        val error = (u8(response[12]) shl 8) or u8(response[13])
         require(error == 0) { "S7 setup rejected (error 0x${error.toString(16)})" }
         negotiatedPduLength = ((u8(response[18]) shl 8) or u8(response[19])).coerceIn(64, 240)
         connected = true
@@ -52,7 +52,7 @@ class S7PpiReadClient(
         require(response.size >= 16 && u8(response[0]) == 0x32 && u8(response[1]) == 0x03) {
             "Invalid S7 read response"
         }
-        require(response[10] == 0x04.toByte() && response[11] == 0x01.toByte()) {
+        require(response[12] == 0x04.toByte() && response[13] == 0x01.toByte()) {
             "PLC returned an unexpected READ AREA response"
         }
         val dataStart = 12 + u16At(response, 6)
