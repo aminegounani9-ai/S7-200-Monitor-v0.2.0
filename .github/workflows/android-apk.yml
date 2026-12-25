@@ -30,10 +30,10 @@ jobs:
           set -euo pipefail
           mkdir -p android-source
           cp -a S7-200-Monitor/. android-source/
-          if ! git diff --quiet -- android-source; then
+          git add -f android-source
+          if ! git diff --cached --quiet -- android-source; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add android-source
             git commit -m "Publish extracted Android source"
             git push
           fi
