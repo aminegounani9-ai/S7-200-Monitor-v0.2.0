@@ -205,6 +205,7 @@ class MainActivity : Activity() {
         usbStateView.setTextColor(if (connected) 0xFF55D6A0.toInt() else 0xFFF4F7FB.toInt())
         plcStateView.text = tr("PPI non validé", "PPI not verified")
         plcStateView.setTextColor(0xFFF6C66B.toInt())
+        if (!connected && ::transportButton.isInitialized) transportButton.isEnabled = false
     }
 
     private fun scanDevices() {
