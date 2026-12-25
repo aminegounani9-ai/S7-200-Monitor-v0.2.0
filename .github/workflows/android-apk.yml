@@ -1,4 +1,5 @@
 name: Build Android APK
+# PPI transport source is compiled in the extracted Android project.
 
 on:
   workflow_dispatch:
