@@ -1,22 +1,22 @@
-# S7-200 Monitor — Android USB Diagnostic
+# S7-200 Monitor — Android USB / PPI development
 
 Android diagnostic starter for a Samsung Galaxy A35 and Siemens SIMATIC PC Adapter USB `6ES7 972-0CB20-0XA0`, intended for a Siemens S7-200 CPU 226.
 
-## Version 0.2.0 — current scope
+## Version 0.2.1 — USB interface diagnostic
 
 - Android USB Host device enumeration.
-- Detects the Siemens USB Vendor ID `0x0908` (decimal 2312), as reported by the user.
+- Matches the exact Siemens adapter USB identity `0908:0004`.
 - Requests Android USB permission.
 - Displays Product ID, interfaces, interface class/subclass/protocol and endpoint details.
-- Copies the diagnostic report to the clipboard.
+- Opens/claims the Bulk IN/OUT USB interface on request and reports success/failure.\n- Releases the USB interface when closed or the activity is destroyed.\n- Copies the diagnostic report to the clipboard.
 - French / English interface.
 - Clearly separates USB detection from PLC/PPI connection status.
 
 ## Important limitations
 
-**This version does not implement Siemens PPI and does not connect to the PLC.** It does not read actual CPU RUN/STOP, I/Q states, memory, firmware, or PLC program. Any I/O values shown as unavailable are placeholders, not live data.
+**This version still does not establish a validated Siemens PPI/S7 session and does not read PLC data.** The new interface test only proves that Android can claim the USB Bulk IN/OUT interface. It does not read actual CPU RUN/STOP, I/Q states, memory, firmware, or PLC program. Any I/O values shown as unavailable are placeholders, not live data.
 
-USB enumeration does not prove PPI compatibility. A compatible Android USB driver and a validated PPI implementation are still required. The Siemens PC Adapter USB is normally used with Siemens Windows drivers and STEP 7 Micro/WIN.
+USB enumeration does not prove PPI compatibility. The adapter's PPI communication path, baud/profile setup, token handling, and S7 read request/response must still be validated. The Siemens PC Adapter USB is normally used with Siemens Windows drivers and STEP 7 Micro/WIN.
 
 The app is intended as read-only diagnostics. Do not use Write, Force, output control, or program download/upload.
 
@@ -35,7 +35,7 @@ The APK is a debug build. It has not yet been validated against a physical S7-20
 - Android SDK platform 35
 - Gradle 8.9
 - Application ID: `com.s7monitor.usb`
-- Version: `0.2.0-usb-diagnostic`
+- Version: `0.2.1-usb-interface-test`
 
 The complete Android Studio project is stored in `S7-200-Monitor-Android-Project.zip`.
 
