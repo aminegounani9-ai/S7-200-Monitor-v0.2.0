@@ -1,45 +1,56 @@
-# S7-200 Monitor — Android USB / PPI development
+# S7-200 Monitor — Android PPI read-only development
 
-Android diagnostic starter for a Samsung Galaxy A35 and Siemens SIMATIC PC Adapter USB `6ES7 972-0CB20-0XA0`, intended for a Siemens S7-200 CPU 226.
+Android application for Samsung Galaxy A35 / Android 16 and Siemens S7-200 CPU 226 with SIMATIC PC Adapter USB `6ES7 972-0CB20-0XA0`.
 
-## Version 0.2.1 — USB interface diagnostic
+## Version 0.3.0 — experimental PPI/S7 read test
 
-- Android USB Host device enumeration.
-- Matches the exact Siemens adapter USB identity `0908:0004`.
-- Requests Android USB permission.
-- Displays Product ID, interfaces, interface class/subclass/protocol and endpoint details.
-- Opens/claims the Bulk IN/OUT USB interface on request and reports success/failure.\n- Releases the USB interface when closed or the activity is destroyed.\n- Copies the diagnostic report to the clipboard.
-- French / English interface.
-- Clearly separates USB detection from PLC/PPI connection status.
+### Included
+- USB Host enumeration for the exact adapter ID `0908:0004`.
+- Android USB permission and Bulk IN/OUT interface claim.
+- PPI SD1/SD2 frame handling.
+- Read-only S7 Setup Communication request and response validation.
+- Read-only S7 READ AREA requests for the input area (I) and output area (Q).
+- Initial 16-byte read windows for I0–I15 and Q0–Q15.
+- Live refresh target: 1 second.
+- Change history (up to 5,000 change records) and CSV export.
+- French / English labels and explicit connection/error reporting.
+- No PLC write, force, stop/start, clock change, or program upload/download code.
 
-## Important limitations
+### Important hardware-validation status
 
-**This version still does not establish a validated Siemens PPI/S7 session and does not read PLC data.** The new interface test only proves that Android can claim the USB Bulk IN/OUT interface. It does not read actual CPU RUN/STOP, I/Q states, memory, firmware, or PLC program. Any I/O values shown as unavailable are placeholders, not live data.
+This is an **experimental implementation, not a verified working PLC monitor**. It compiles the PPI/S7 request path, but has not yet been validated on the user's physical CPU 226. The USB interface test alone is not proof of PPI communication.
 
-USB enumeration does not prove PPI compatibility. The adapter's PPI communication path, baud/profile setup, token handling, and S7 read request/response must still be validated. The Siemens PC Adapter USB is normally used with Siemens Windows drivers and STEP 7 Micro/WIN.
+The code currently assumes:
+- PLC PPI station address 2 (the usual S7-200 default).
+- Local programming station address 0.
+- The adapter can pass the PPI serial byte stream through its USB bulk endpoints.
 
-The app is intended as read-only diagnostics. Do not use Write, Force, output control, or program download/upload.
+**Baud-rate limitation:** the Android implementation does not yet configure the adapter's serial baud rate or parity through a verified adapter-specific API. PPI commonly uses 8 data bits, even parity, one stop bit; supported S7-200 PPI rates depend on CPU/adapter configuration. Do not interpret the current code as having successfully auto-detected 9.6 / 19.2 / 187.5 kbit/s. This needs hardware testing and, if necessary, a verified serial configuration path for this exact Siemens adapter firmware.
 
-## Build APK\n\nGitHub Actions now builds on changes to the maintained `android-source/` project as well as other pushes to `main`.
+### CPU RUN/STOP
 
-1. Open the **Actions** tab.
+RUN/STOP is intentionally shown as unavailable. No unverified CPU-state query is sent, and no state is fabricated. A supported, validated S7-200 diagnostic method still needs to be implemented.
+
+### I/O interpretation
+
+The app requests 16 bytes from each I/Q area. A successful S7 response will be required before displaying those bits as PLC values. A failed/invalid response must remain an error, never be replaced with sample values. The actual valid I/O span depends on the CPU configuration and installed expansion modules.
+
+### Build APK
+
+GitHub Actions builds the Android project from `android-source/` on pushes to `main`.
+
+1. Open the Actions tab.
 2. Select **Build Android APK**.
-3. Press **Run workflow** (or push a commit to `main`).
-4. Open the completed workflow run and download artifact `S7-200-Monitor-debug-apk`.
+3. Open the latest successful run.
+4. Download artifact `S7-200-Monitor-debug-apk`.
 
-The APK is a debug build. It has not yet been validated against a physical S7-200 / PC Adapter PPI connection.
+The debug APK is not a production-signed release. A successful build proves compilation only, not live PLC communication.
 
 ## Build configuration
-
 - JDK 17
 - Android SDK platform 35
 - Gradle 8.9
 - Application ID: `com.s7monitor.usb`
-- Version: `0.2.1-usb-interface-test`
+- Version: `0.3.0-ppi-read-test`
 
-The complete Android Studio project is stored in `S7-200-Monitor-Android-Project.zip`.
-
-
-## Experimental PPI transport development
-
-The Android source now includes an experimental USB bulk transport and PPI SD1/SD2 framing/exchange layer. It is not yet validated against a physical CPU 226. Adapter baud-rate/profile configuration and S7 read-PDU construction/decoding remain unverified; live RUN/STOP and I/Q values are not claimed. The implementation remains read-only at the application feature level.
+The full Android Studio project archive remains in the repository as `S7-200-Monitor-Android-Project.zip`.
