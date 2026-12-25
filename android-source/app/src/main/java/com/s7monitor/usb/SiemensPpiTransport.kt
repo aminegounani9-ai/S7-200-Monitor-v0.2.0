@@ -110,6 +110,7 @@ class SiemensPpiTransport(
                     (header[2].toInt() and 0xFF) == PpiFrameCodec.SD2) { "Invalid PPI SD2 header" }
                 first + header + readExact(length + 2, timeoutMs)
             }
+            PpiFrameCodec.SD3 -> first + readExact(13, timeoutMs)
             else -> error("Unknown PPI frame delimiter")
         }
     }
@@ -135,7 +136,9 @@ class SiemensPpiTransport(
         require(frame.isNotEmpty() && frame.size <= 4096)
         val conn = connection ?: error("USB transport is not open")
         val ep = output ?: error("USB OUT endpoint unavailable")
-        return conn.bulkTransfer(ep, frame, frame.size, timeoutMs)
+        val sent = conn.bulkTransfer(ep, frame, frame.size, timeoutMs)
+        check(sent == frame.size) { "USB bulk write incomplete ($sent/${frame.size} bytes)" }
+        return sent
     }
 
     @Synchronized
