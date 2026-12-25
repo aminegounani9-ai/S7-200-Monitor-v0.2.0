@@ -280,7 +280,7 @@ class MainActivity : Activity() {
             transportStateView.setTextColor(0xFFF4F7FB.toInt())
         }
         if (::transportButton.isInitialized) {
-            transportButton.isEnabled = selectedDevice != null && usbManager.hasPermission(selectedDevice)
+            transportButton.isEnabled = selectedDevice?.let { usbManager.hasPermission(it) } == true
         }
     }
 
