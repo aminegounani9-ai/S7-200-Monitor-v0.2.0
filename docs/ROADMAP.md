@@ -19,3 +19,11 @@
 3. Validate each memory area against Micro/WIN, then the timer and counter layout.
 4. Look for event logs, counters and timestamps in the PLC program, from its AWL export.
 5. Study program upload on a CPU outside production.
+
+## CPU event history
+
+An S7-200 does not record when its inputs and outputs switched. Those times exist only if the PLC program stores them, or from the moment this app starts recording.
+
+Some CPUs do keep a short time-stamped list of their own events: power-up, change to RUN, fatal errors. Micro/WIN shows it as "Event History". This comes from user reports ([PLCtalk](https://www.plctalk.net/threads/seimens-s7-200-history-log-after-power-loss.102088/), [Industrial Monitor Direct](https://industrialmonitordirect.com/blogs/knowledgebase/resolving-s7-200-history-log-unavailable-after-power-cycle)), which describe it on a CPU 226 with firmware 2.01 and not on 1.23. The dates are right only if the CPU clock is set.
+
+No published request reads this list, so the app does not try. A capture of Micro/WIN opening Event History would be the first step.

@@ -18,7 +18,7 @@ Read-only Android monitoring application for a Siemens S7-200 CPU 226, connected
 
 - It never writes to the PLC. Write, force, RUN/STOP control and program download do not exist in the code, and a guard refuses any request that is not a read.
 - It does not upload or restore a PLC program.
-- It cannot recover events from before monitoring started, unless the PLC program stores them itself.
+- It cannot recover events from before monitoring started, unless the PLC program stores them itself. The CPU's own event history (see the [roadmap](docs/ROADMAP.md#cpu-event-history)) is not read yet.
 - It can miss a change shorter than the refresh interval.
 - The CPU RUN/STOP mode, when the CPU provides it, does not tell whether the machine is running.
 

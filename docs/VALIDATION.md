@@ -11,7 +11,7 @@ A successful build or a passing simulation is not proof of PLC communication.
 
 ## Status
 
-0.4.0-alpha1 was built on 2026-12-25 with the official Android SDK 35: 43 tests passed, lint reported no errors, and the APK signature verified. The APK has not been installed on a phone yet, and the GitHub Actions workflow has not run yet.
+0.4.0-alpha1 was built on 2026-12-25 with the official Android SDK 35: 43 tests passed, lint reported no errors, and the APK signature verified. The APK has not been confirmed on a phone or with a PLC yet.
 
 | Function | Unit | Simulation | USB hardware | Real PLC |
 |---|---|---|---|---|
