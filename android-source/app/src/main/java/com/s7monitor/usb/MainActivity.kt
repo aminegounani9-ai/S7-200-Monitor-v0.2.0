@@ -1,6 +1,7 @@
 package com.s7monitor.usb
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -50,6 +51,7 @@ class MainActivity : Activity() {
     private var previousOutputs: ByteArray? = null
     private val changeHistory = mutableListOf<String>()
     private var pendingCsv = ""
+    private lateinit var historyDb: IoHistoryDb
     private val permissionAction = "com.s7monitor.usb.USB_PERMISSION"
     private val siemensVid = 0x0908
     private val siemensPid = 0x0004
@@ -78,6 +80,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
+        historyDb = IoHistoryDb(this)
         buildScreen()
         val filter = IntentFilter(permissionAction)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(permissionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -155,10 +158,16 @@ class MainActivity : Activity() {
             setOnClickListener { connectPpi() }
         }
         content.addView(ppiButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        content.addView(Button(this).apply {
-            text = tr("EXPORTER HISTORIQUE CSV", "EXPORT CSV HISTORY")
+        val historyActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        historyActions.addView(Button(this).apply {
+            text = tr("VOIR HISTORIQUE", "VIEW HISTORY")
+            setOnClickListener { showHistory() }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        historyActions.addView(Button(this).apply {
+            text = tr("EXPORT CSV", "EXPORT CSV")
             setOnClickListener { exportCsv() }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        content.addView(historyActions)
         content.addView(space(14))
 
         content.addView(label(tr("ÉTAT DU CPU", "CPU STATUS"), 13f, 0xFF8FA3B8.toInt(), true))
@@ -380,6 +389,11 @@ class MainActivity : Activity() {
             val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
             val row = "$stamp,\${inputs.joinToString("") { "%02X".format(it.toInt() and 0xFF) }},\${outputs.joinToString("") { "%02X".format(it.toInt() and 0xFF) }}"
             if (changeHistory.size < 5000) changeHistory.add(row)
+            try {
+                historyDb.add(inputs, outputs)
+            } catch (error: Exception) {
+                appendReport("HISTORY DATABASE ERROR: " + (error.message ?: error.javaClass.simpleName))
+            }
             previousInputs = inputs.copyOf()
             previousOutputs = outputs.copyOf()
         }
@@ -410,12 +424,84 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun exportCsv() {
-        if (changeHistory.isEmpty()) {
-            Toast.makeText(this, tr("Aucun changement I/Q enregistré", "No I/Q changes recorded"), Toast.LENGTH_SHORT).show()
-            return
+    private fun showHistory() {
+        ioExecutor.execute {
+            try {
+                val rows = historyDb.latest(500)
+                val total = historyDb.count()
+                val text = if (rows.isEmpty()) {
+                    tr("Aucun historique enregistré. Connectez-vous au PLC pour commencer l'enregistrement.", "No history recorded. Connect to the PLC to start logging.")
+                } else {
+                    buildString {
+                        append(tr("Total des enregistrements : ", "Total records: "))
+                        append(total)
+                        append("\n\n")
+                        rows.forEach { entry ->
+                            val date = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(entry.timestamp))
+                            append(date)
+                            append("\nI: ")
+                            append(entry.inputsHex.chunked(2).joinToString(" "))
+                            append("\nQ: ")
+                            append(entry.outputsHex.chunked(2).joinToString(" "))
+                            append("\n\n")
+                        }
+                    }
+                }
+                runOnUiThread {
+                    val body = TextView(this).apply {
+                        this.text = text
+                        textSize = 12f
+                        setTextColor(0xFFE4ECF5.toInt())
+                        setPadding(dp(18), dp(14), dp(18), dp(14))
+                        typeface = Typeface.MONOSPACE
+                    }
+                    val scroll = ScrollView(this).apply { addView(body) }
+                    AlertDialog.Builder(this)
+                        .setTitle(tr("Historique PLC · I/Q", "PLC History · I/Q"))
+                        .setView(scroll)
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "HISTORY ERROR: " + (error.message ?: "unknown"), Toast.LENGTH_LONG).show()
+                }
+            }
         }
-        pendingCsv = "timestamp,inputs_I0_to_I15_hex,outputs_Q0_to_Q15_hex\n" + changeHistory.joinToString("\n")
+    }
+
+    private fun exportCsv() {
+        ioExecutor.execute {
+            try {
+                val rows = historyDb.latest(5000).asReversed()
+                if (rows.isEmpty()) {
+                    runOnUiThread {
+                        Toast.makeText(this, tr("Aucun historique I/Q enregistré", "No I/Q history recorded"), Toast.LENGTH_SHORT).show()
+                    }
+                    return@execute
+                }
+                val csv = buildString {
+                    append("timestamp,inputs_I0_to_I15_hex,outputs_Q0_to_Q15_hex\n")
+                    rows.forEach { row ->
+                        append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(row.timestamp)))
+                        append(",")
+                        append(row.inputsHex)
+                        append(",")
+                        append(row.outputsHex)
+                        append("\n")
+                    }
+                }
+                runOnUiThread { launchCsvDocument(csv) }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "CSV ERROR: " + (error.message ?: "unknown"), Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun launchCsvDocument(csv: String) {
+        pendingCsv = csv
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "text/csv"
