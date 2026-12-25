@@ -38,3 +38,8 @@ The APK is a debug build. It has not yet been validated against a physical S7-20
 - Version: `0.2.0-usb-diagnostic`
 
 The complete Android Studio project is stored in `S7-200-Monitor-Android-Project.zip`.
+
+
+## Experimental PPI transport development
+
+The Android source now includes an experimental USB bulk transport and PPI SD1/SD2 framing/exchange layer. It is not yet validated against a physical CPU 226. Adapter baud-rate/profile configuration and S7 read-PDU construction/decoding remain unverified; live RUN/STOP and I/Q values are not claimed. The implementation remains read-only at the application feature level.
