@@ -20,7 +20,7 @@ USB enumeration does not prove PPI compatibility. The adapter's PPI communicatio
 
 The app is intended as read-only diagnostics. Do not use Write, Force, output control, or program download/upload.
 
-## Build APK
+## Build APK\n\nGitHub Actions now builds on changes to the maintained `android-source/` project as well as other pushes to `main`.
 
 1. Open the **Actions** tab.
 2. Select **Build Android APK**.
