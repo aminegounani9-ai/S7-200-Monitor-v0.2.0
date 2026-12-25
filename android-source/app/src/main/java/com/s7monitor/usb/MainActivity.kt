@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private lateinit var usbManager: UsbManager
     private lateinit var reportView: TextView
     private lateinit var usbStateView: TextView
+    private lateinit var transportStateView: TextView
     private lateinit var plcStateView: TextView
     private var french = true
     private var lastReport = ""
@@ -35,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var transportButton: Button
     private val permissionAction = "com.s7monitor.usb.USB_PERMISSION"
     private val siemensVid = 0x0908
+    private val siemensPid = 0x0004
 
     private val permissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -103,6 +105,10 @@ class MainActivity : Activity() {
         val gap = View(this); statusRow.addView(gap, LinearLayout.LayoutParams(dp(10), 1))
         statusRow.addView(plcCard.first, LinearLayout.LayoutParams(0, dp(100), 1f))
         content.addView(statusRow)
+        content.addView(space(8))
+        val transportCard = statusCard(tr("INTERFACE USB", "USB INTERFACE"), tr("Non testée", "Not tested"))
+        transportStateView = transportCard.second
+        content.addView(transportCard.first)
         content.addView(space(14))
 
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
