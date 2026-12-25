@@ -11,6 +11,8 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Typeface
@@ -22,6 +24,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private lateinit var usbManager: UsbManager
@@ -34,6 +40,16 @@ class MainActivity : Activity() {
     private var selectedDevice: UsbDevice? = null
     private var transport: SiemensPpiTransport? = null
     private lateinit var transportButton: Button
+    private lateinit var ppiButton: Button
+    private lateinit var inputsView: TextView
+    private lateinit var outputsView: TextView
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var ppiClient: S7PpiReadClient? = null
+    private var previousInputs: ByteArray? = null
+    private var previousOutputs: ByteArray? = null
+    private val changeHistory = mutableListOf<String>()
+    private var pendingCsv = ""
     private val permissionAction = "com.s7monitor.usb.USB_PERMISSION"
     private val siemensVid = 0x0908
     private val siemensPid = 0x0004
@@ -131,7 +147,17 @@ class MainActivity : Activity() {
         content.addView(transportButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.addView(Button(this).apply {
             text = tr("FERMER INTERFACE USB", "CLOSE USB INTERFACE")
-            setOnClickListener { closeTransport(); appendReport(tr("Interface USB fermée.", "USB interface closed.")) }
+            setOnClickListener { stopPpiMonitoring(); closeTransport(); appendReport(tr("Interface USB fermée.", "USB interface closed.")) }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        ppiButton = Button(this).apply {
+            text = tr("CONNECTER AU PLC · PPI", "CONNECT PLC · PPI")
+            isEnabled = false
+            setOnClickListener { connectPpi() }
+        }
+        content.addView(ppiButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(Button(this).apply {
+            text = tr("EXPORTER HISTORIQUE CSV", "EXPORT CSV HISTORY")
+            setOnClickListener { exportCsv() }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.addView(space(14))
 
@@ -143,10 +169,15 @@ class MainActivity : Activity() {
         content.addView(space(12))
 
         content.addView(label(tr("ENTRÉES NUMÉRIQUES · I", "DIGITAL INPUTS · I"), 13f, 0xFF8FA3B8.toInt(), true))
-        content.addView(ioPlaceholder("I0.0 … I15.7"))
+        inputsView = ioPlaceholder("I0.0 … I15.7")
+        content.addView(inputsView)
         content.addView(space(12))
         content.addView(label(tr("SORTIES NUMÉRIQUES · Q", "DIGITAL OUTPUTS · Q"), 13f, 0xFF8FA3B8.toInt(), true))
-        content.addView(ioPlaceholder("Q0.0 … Q15.7"))
+        outputsView = ioPlaceholder("Q0.0 … Q15.7")
+        content.addView(outputsView)
+        content.addView(space(12))
+        content.addView(label(tr("ÉTAT CPU", "CPU MODE"), 13f, 0xFF8FA3B8.toInt(), true))
+        content.addView(label(tr("RUN / STOP : non disponible via cette lecture PPI actuelle", "RUN / STOP: not yet supported by this PPI read implementation"), 12f, 0xFFF6C66B.toInt(), false))
         content.addView(space(12))
 
         content.addView(label(tr("RAPPORT USB", "USB REPORT"), 13f, 0xFF8FA3B8.toInt(), true))
@@ -212,10 +243,12 @@ class MainActivity : Activity() {
         plcStateView.text = tr("PPI non validé", "PPI not verified")
         plcStateView.setTextColor(0xFFF6C66B.toInt())
         if (!connected && ::transportButton.isInitialized) transportButton.isEnabled = false
+        if (!connected && ::ppiButton.isInitialized) ppiButton.isEnabled = false
     }
 
     private fun scanDevices() {
         closeTransport()
+        stopPpiMonitoring()
         selectedDevice = null
         val devices = usbManager.deviceList.values.toList()
         if (devices.isEmpty()) {
@@ -261,6 +294,7 @@ class MainActivity : Activity() {
             transportStateView.setTextColor(0xFF55D6A0.toInt())
             plcStateView.text = tr("PPI non vérifié", "PPI not verified")
             transportButton.isEnabled = false
+            ppiButton.isEnabled = true
             appendReport(tr(
                 "SUCCÈS : Android a ouvert et réservé l'interface USB Bulk IN/OUT. La communication PPI avec le CPU n'est pas encore validée.",
                 "SUCCESS: Android opened and claimed the USB Bulk IN/OUT interface. PPI communication with the CPU is not yet verified."
@@ -274,6 +308,136 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun connectPpi() {
+        val device = selectedDevice ?: return
+        ppiButton.isEnabled = false
+        appendReport(tr("Connexion PPI en lecture seule : station PLC par défaut 2, station PG 0.", "Read-only PPI connection: default PLC station 2, PG station 0."))
+        ioExecutor.execute {
+            var candidate: SiemensPpiTransport? = null
+            try {
+                candidate = SiemensPpiTransport(usbManager, device)
+                candidate.open().getOrThrow()
+                val client = S7PpiReadClient(candidate, station = 2, localStation = 0)
+                client.connect()
+                val inputs = client.readInputOutput(0x81, 0, 16)
+                val outputs = client.readInputOutput(0x82, 0, 16)
+                runOnUiThread {
+                    transport = candidate
+                    ppiClient = client
+                    transportStateView.text = tr("USB ouvert", "USB open")
+                    transportStateView.setTextColor(0xFF55D6A0.toInt())
+                    plcStateView.text = tr("PPI connecté · station 2", "PPI connected · station 2")
+                    plcStateView.setTextColor(0xFF55D6A0.toInt())
+                    ppiButton.text = tr("PPI CONNECTÉ · ACTUALISATION 1 s", "PPI CONNECTED · 1 s REFRESH")
+                    renderIo(inputs, outputs)
+                    appendReport(tr("SUCCÈS PPI/S7 : Setup Communication et premières lectures I/Q validés.", "PPI/S7 SUCCESS: Setup Communication and first I/Q reads validated."))
+                    mainHandler.post(pollRunnable)
+                }
+            } catch (error: Exception) {
+                try { candidate?.close() } catch (_: Exception) { }
+                runOnUiThread {
+                    ppiClient = null
+                    transport = null
+                    ppiButton.isEnabled = true
+                    ppiButton.text = tr("RÉESSAYER CONNEXION PPI", "RETRY PPI CONNECTION")
+                    plcStateView.text = tr("PPI non connecté", "PPI not connected")
+                    plcStateView.setTextColor(0xFFFF8585.toInt())
+                    appendReport("PPI/S7 ERROR: " + (error.message ?: error.javaClass.simpleName))
+                }
+            }
+        }
+    }
+
+    private val pollRunnable = object : Runnable {
+        override fun run() {
+            val client = ppiClient ?: return
+            if (!client.connected) return
+            ioExecutor.execute {
+                try {
+                    val inputs = client.readInputOutput(0x81, 0, 16)
+                    val outputs = client.readInputOutput(0x82, 0, 16)
+                    runOnUiThread { renderIo(inputs, outputs) }
+                    mainHandler.postDelayed(this, 1000L)
+                } catch (error: Exception) {
+                    runOnUiThread {
+                        stopPpiMonitoring()
+                        plcStateView.text = tr("Connexion perdue", "Connection lost")
+                        plcStateView.setTextColor(0xFFFF8585.toInt())
+                        ppiButton.isEnabled = selectedDevice?.let { usbManager.hasPermission(it) } == true
+                        ppiButton.text = tr("RECONNECTER PPI", "RECONNECT PPI")
+                        appendReport("PPI READ ERROR: " + (error.message ?: error.javaClass.simpleName))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun renderIo(inputs: ByteArray, outputs: ByteArray) {
+        inputsView.text = formatBits("I", inputs)
+        outputsView.text = formatBits("Q", outputs)
+        val changed = !inputs.contentEquals(previousInputs ?: ByteArray(0)) ||
+            !outputs.contentEquals(previousOutputs ?: ByteArray(0))
+        if (changed) {
+            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+            val row = "$stamp,\${inputs.joinToString("") { "%02X".format(it.toInt() and 0xFF) }},\${outputs.joinToString("") { "%02X".format(it.toInt() and 0xFF) }}"
+            if (changeHistory.size < 5000) changeHistory.add(row)
+            previousInputs = inputs.copyOf()
+            previousOutputs = outputs.copyOf()
+        }
+    }
+
+    private fun formatBits(prefix: String, bytes: ByteArray): String = buildString {
+        append("$prefix · ")
+        append(tr("Valeurs lues du PLC", "Values read from PLC"))
+        append("\n")
+        for (index in bytes.indices) {
+            val value = bytes[index].toInt() and 0xFF
+            append("$prefix$index  ")
+            for (bit in 0..7) append(if ((value and (1 shl bit)) != 0) "1 " else "0 ")
+            append("  [0x%02X]".format(value))
+            if (index != bytes.lastIndex) append("\n")
+        }
+    }
+
+    private fun stopPpiMonitoring() {
+        mainHandler.removeCallbacks(pollRunnable)
+        ppiClient?.disconnect()
+        ppiClient = null
+        previousInputs = null
+        previousOutputs = null
+        if (::ppiButton.isInitialized) {
+            ppiButton.text = tr("CONNECTER AU PLC · PPI", "CONNECT PLC · PPI")
+            ppiButton.isEnabled = selectedDevice?.let { usbManager.hasPermission(it) } == true
+        }
+    }
+
+    private fun exportCsv() {
+        if (changeHistory.isEmpty()) {
+            Toast.makeText(this, tr("Aucun changement I/Q enregistré", "No I/Q changes recorded"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        pendingCsv = "timestamp,inputs_I0_to_I15_hex,outputs_Q0_to_Q15_hex\n" + changeHistory.joinToString("\n")
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/csv"
+            putExtra(Intent.EXTRA_TITLE, "S7-200-IO-history.csv")
+        }
+        startActivityForResult(intent, 4201)
+    }
+
+    @Deprecated("Legacy document picker callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 4201 && resultCode == RESULT_OK && data?.data != null) {
+            try {
+                contentResolver.openOutputStream(data.data!!)?.use { it.write(pendingCsv.toByteArray(Charsets.UTF_8)) }
+                Toast.makeText(this, tr("CSV exporté", "CSV exported"), Toast.LENGTH_SHORT).show()
+            } catch (error: Exception) {
+                Toast.makeText(this, "CSV ERROR: \${error.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun appendReport(message: String) {
         lastReport = (lastReport + "\n\n" + message).trim()
         reportView.text = lastReport
@@ -282,6 +446,8 @@ class MainActivity : Activity() {
     private fun closeTransport() {
         try { transport?.close() } catch (_: Exception) { }
         transport = null
+        ppiClient = null
+        if (::ppiButton.isInitialized) ppiButton.isEnabled = selectedDevice?.let { usbManager.hasPermission(it) } == true
         if (::transportStateView.isInitialized) {
             transportStateView.text = tr("Fermée / non testée", "Closed / not tested")
             transportStateView.setTextColor(0xFFF4F7FB.toInt())
@@ -333,7 +499,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        stopPpiMonitoring()
         closeTransport()
+        ioExecutor.shutdownNow()
         try { unregisterReceiver(permissionReceiver) } catch (_: Exception) { }
         super.onDestroy()
     }
