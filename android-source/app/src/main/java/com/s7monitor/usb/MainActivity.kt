@@ -17,6 +17,8 @@ import android.os.Looper
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.content.res.ColorStateList
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -91,7 +93,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(22), dp(20), dp(18))
-            setBackgroundColor(0xFF0B1220.toInt())
+            setBackgroundColor(0xFF0A1020.toInt())
         }
         val scroll = ScrollView(this)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -100,8 +102,9 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val titleBlock = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titleBlock.addView(label("S7-200 MONITOR", 23f, 0xFFF4F7FB.toInt(), true))
-        titleBlock.addView(label("SIEMENS · CPU 226 · PPI MONITOR", 11f, 0xFF93A4B8.toInt(), false))
+        titleBlock.addView(label("S7-200 MONITOR", 25f, 0xFFF4F7FB.toInt(), true))
+        titleBlock.addView(label("INDUSTRIAL PLC · CPU 226", 11f, 0xFF93A4B8.toInt(), true))
+        titleBlock.addView(label(tr("Surveillance en lecture seule", "Read-only monitoring"), 11f, 0xFF55D6A0.toInt(), false))
         top.addView(titleBlock, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val language = Button(this).apply {
             text = "FR / EN"
@@ -114,6 +117,8 @@ class MainActivity : Activity() {
         content.addView(top)
         content.addView(space(18))
 
+        content.addView(label(tr("VUE D'ENSEMBLE", "OVERVIEW"), 12f, 0xFF8FA3B8.toInt(), true))
+        content.addView(space(8))
         val statusRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val usbCard = statusCard(tr("ADAPTATEUR USB", "USB ADAPTER"), tr("Non vérifié", "Not checked"))
         val plcCard = statusCard("PLC / PPI", tr("Non connecté", "Not connected"))
@@ -169,22 +174,23 @@ class MainActivity : Activity() {
         content.addView(historyActions)
         content.addView(space(14))
 
-        content.addView(label(tr("ÉTAT DU CPU", "CPU STATUS"), 13f, 0xFF8FA3B8.toInt(), true))
+        content.addView(space(8))
+        content.addView(label(tr("ÉTAT DU CPU", "CPU STATUS"), 12f, 0xFF8FA3B8.toInt(), true))
         val cpuInfo = panel()
         cpuInfo.addView(label(tr("RUN / STOP : NON LU", "RUN / STOP: NOT READ"), 18f, 0xFFF6C66B.toInt(), true))
         cpuInfo.addView(label(tr("Le statut CPU n'est pas encore implémenté. Aucune valeur n'est simulée.", "CPU mode reading is not implemented yet. No value is simulated."), 12f, 0xFF9AABC0.toInt(), false))
         content.addView(cpuInfo)
         content.addView(space(12))
 
-        content.addView(label(tr("ENTRÉES NUMÉRIQUES · I", "DIGITAL INPUTS · I"), 13f, 0xFF8FA3B8.toInt(), true))
+        content.addView(label(tr("ENTRÉES NUMÉRIQUES · I", "DIGITAL INPUTS · I"), 12f, 0xFF8FA3B8.toInt(), true))
         inputsView = ioPlaceholder("I0.0 … I15.7")
         content.addView(inputsView)
         content.addView(space(12))
-        content.addView(label(tr("SORTIES NUMÉRIQUES · Q", "DIGITAL OUTPUTS · Q"), 13f, 0xFF8FA3B8.toInt(), true))
+        content.addView(label(tr("SORTIES NUMÉRIQUES · Q", "DIGITAL OUTPUTS · Q"), 12f, 0xFF8FA3B8.toInt(), true))
         outputsView = ioPlaceholder("Q0.0 … Q15.7")
         content.addView(outputsView)
         content.addView(space(12))
-        content.addView(label(tr("RAPPORT USB / PPI", "USB / PPI REPORT"), 13f, 0xFF8FA3B8.toInt(), true))
+        content.addView(label(tr("JOURNAL DE CONNEXION", "CONNECTION LOG"), 12f, 0xFF8FA3B8.toInt(), true))
         reportView = TextView(this).apply {
             text = tr("Appuyez sur DÉTECTER USB avec l'adaptateur Siemens branché via OTG.", "Tap SCAN USB with the Siemens adapter connected through OTG.")
             textSize = 12f
@@ -205,6 +211,7 @@ class MainActivity : Activity() {
 
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        styleControls(content)
         setContentView(root)
     }
 
@@ -218,8 +225,30 @@ class MainActivity : Activity() {
 
     private fun panel() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(14), dp(12), dp(14), dp(12))
-        setBackgroundColor(0xFF172338.toInt())
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        background = rounded(0xFF172338.toInt(), 0xFF26364F.toInt(), 16)
+    }
+
+    private fun rounded(fill: Int, stroke: Int, radiusDp: Int) = GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = dp(radiusDp).toFloat()
+        setStroke(dp(1), stroke)
+    }
+
+    private fun styleControls(view: View) {
+        if (view is Button) {
+            view.isAllCaps = false
+            view.textSize = 13f
+            view.setTextColor(0xFFEAF1FA.toInt())
+            view.backgroundTintList = ColorStateList.valueOf(
+                if (view.isEnabled) 0xFF245C86.toInt() else 0xFF26364A.toInt()
+            )
+            view.minHeight = dp(48)
+            view.setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) styleControls(view.getChildAt(index))
+        }
     }
 
     private fun ioPlaceholder(range: String) = TextView(this).apply {
@@ -227,7 +256,7 @@ class MainActivity : Activity() {
         textSize = 12f
         setTextColor(0xFFB9C7D8.toInt())
         setPadding(dp(14), dp(13), dp(14), dp(13))
-        setBackgroundColor(0xFF172338.toInt())
+        background = rounded(0xFF172338.toInt(), 0xFF26364F.toInt(), 14)
     }
 
     private fun label(text: String, size: Float, color: Int, bold: Boolean) = TextView(this).apply {
@@ -315,8 +344,8 @@ class MainActivity : Activity() {
 
     private fun connectPpi() {
         val device = selectedDevice ?: return
-        ppiButton.isEnabled = false
         closeTransport()
+        ppiButton.isEnabled = false
         appendReport(tr("Connexion PPI en lecture seule : station PLC par défaut 2, station PG 0.", "Read-only PPI connection: default PLC station 2, PG station 0."))
         ioExecutor.execute {
             var candidate: SiemensPpiTransport? = null
