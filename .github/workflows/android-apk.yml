@@ -4,9 +4,11 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'android-source/**'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -21,6 +23,20 @@ jobs:
           unzip -q S7-200-Monitor-Android-Project.zip
           test -f S7-200-Monitor/settings.gradle.kts
           test -f S7-200-Monitor/app/src/main/java/com/s7monitor/usb/MainActivity.kt
+
+      - name: Publish extracted Android source for maintenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p android-source
+          cp -a S7-200-Monitor/. android-source/
+          if ! git diff --quiet -- android-source; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add android-source
+            git commit -m "Publish extracted Android source"
+            git push
+          fi
 
       - name: Align Java and Kotlin JVM targets
         run: |
