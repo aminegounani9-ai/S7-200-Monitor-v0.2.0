@@ -99,7 +99,7 @@ class MainActivity : Activity() {
         }
         val titleBlock = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titleBlock.addView(label("S7-200 MONITOR", 23f, 0xFFF4F7FB.toInt(), true))
-        titleBlock.addView(label("SIEMENS · CPU 226 · USB DIAGNOSTIC", 11f, 0xFF93A4B8.toInt(), false))
+        titleBlock.addView(label("SIEMENS · CPU 226 · PPI MONITOR", 11f, 0xFF93A4B8.toInt(), false))
         top.addView(titleBlock, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val language = Button(this).apply {
             text = "FR / EN"
@@ -176,10 +176,6 @@ class MainActivity : Activity() {
         outputsView = ioPlaceholder("Q0.0 … Q15.7")
         content.addView(outputsView)
         content.addView(space(12))
-        content.addView(label(tr("ÉTAT CPU", "CPU MODE"), 13f, 0xFF8FA3B8.toInt(), true))
-        content.addView(label(tr("RUN / STOP : non disponible via cette lecture PPI actuelle", "RUN / STOP: not yet supported by this PPI read implementation"), 12f, 0xFFF6C66B.toInt(), false))
-        content.addView(space(12))
-
         content.addView(label(tr("RAPPORT USB / PPI", "USB / PPI REPORT"), 13f, 0xFF8FA3B8.toInt(), true))
         reportView = TextView(this).apply {
             text = tr("Appuyez sur DÉTECTER USB avec l'adaptateur Siemens branché via OTG.", "Tap SCAN USB with the Siemens adapter connected through OTG.")
@@ -312,6 +308,7 @@ class MainActivity : Activity() {
     private fun connectPpi() {
         val device = selectedDevice ?: return
         ppiButton.isEnabled = false
+        closeTransport()
         appendReport(tr("Connexion PPI en lecture seule : station PLC par défaut 2, station PG 0.", "Read-only PPI connection: default PLC station 2, PG station 0."))
         ioExecutor.execute {
             var candidate: SiemensPpiTransport? = null
