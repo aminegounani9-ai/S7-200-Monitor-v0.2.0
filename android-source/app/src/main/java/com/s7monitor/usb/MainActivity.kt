@@ -30,6 +30,9 @@ class MainActivity : Activity() {
     private lateinit var plcStateView: TextView
     private var french = true
     private var lastReport = ""
+    private var selectedDevice: UsbDevice? = null
+    private var transport: SiemensPpiTransport? = null
+    private lateinit var transportButton: Button
     private val permissionAction = "com.s7monitor.usb.USB_PERMISSION"
     private val siemensVid = 0x0908
 
@@ -114,6 +117,16 @@ class MainActivity : Activity() {
         buttons.addView(scan, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         buttons.addView(copy, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         content.addView(buttons)
+        transportButton = Button(this).apply {
+            text = tr("TESTER INTERFACE USB", "TEST USB INTERFACE")
+            isEnabled = false
+            setOnClickListener { testUsbInterface() }
+        }
+        content.addView(transportButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(Button(this).apply {
+            text = tr("FERMER INTERFACE USB", "CLOSE USB INTERFACE")
+            setOnClickListener { closeTransport(); appendReport(tr("Interface USB fermée.", "USB interface closed.")) }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.addView(space(14))
 
         content.addView(label(tr("ÉTAT DU CPU", "CPU STATUS"), 13f, 0xFF8FA3B8.toInt(), true))
@@ -195,6 +208,8 @@ class MainActivity : Activity() {
     }
 
     private fun scanDevices() {
+        closeTransport()
+        selectedDevice = null
         val devices = usbManager.deviceList.values.toList()
         if (devices.isEmpty()) {
             setUsbState(false)
@@ -221,9 +236,52 @@ class MainActivity : Activity() {
     }
 
     private fun showDevice(device: UsbDevice, permission: Boolean) {
+        selectedDevice = device
         setUsbState(true)
+        transportButton.isEnabled = permission
+        plcStateView.text = tr("PPI non vérifié", "PPI not verified")
         lastReport = describeDevice(device, permission)
         reportView.text = lastReport
+    }
+
+    private fun testUsbInterface() {
+        val device = selectedDevice ?: return
+        closeTransport()
+        val candidate = SiemensPpiTransport(usbManager, device)
+        candidate.open().onSuccess {
+            transport = candidate
+            transportStateView.text = tr("Interface USB ouverte", "USB interface open")
+            transportStateView.setTextColor(0xFF55D6A0.toInt())
+            plcStateView.text = tr("PPI non vérifié", "PPI not verified")
+            transportButton.isEnabled = false
+            appendReport(tr(
+                "SUCCÈS : Android a ouvert et réservé l'interface USB Bulk IN/OUT. La communication PPI avec le CPU n'est pas encore validée.",
+                "SUCCESS: Android opened and claimed the USB Bulk IN/OUT interface. PPI communication with the CPU is not yet verified."
+            ))
+        }.onFailure { error ->
+            candidate.close()
+            transport = null
+            transportStateView.text = tr("Échec ouverture", "Open failed")
+            transportStateView.setTextColor(0xFFFF8585.toInt())
+            appendReport("USB INTERFACE ERROR: " + (error.message ?: error.javaClass.simpleName))
+        }
+    }
+
+    private fun appendReport(message: String) {
+        lastReport = (lastReport + "\n\n" + message).trim()
+        reportView.text = lastReport
+    }
+
+    private fun closeTransport() {
+        try { transport?.close() } catch (_: Exception) { }
+        transport = null
+        if (::transportStateView.isInitialized) {
+            transportStateView.text = tr("Fermée / non testée", "Closed / not tested")
+            transportStateView.setTextColor(0xFFF4F7FB.toInt())
+        }
+        if (::transportButton.isInitialized) {
+            transportButton.isEnabled = selectedDevice != null && usbManager.hasPermission(selectedDevice)
+        }
     }
 
     private fun describeDevice(device: UsbDevice, permission: Boolean): String = buildString {
@@ -268,6 +326,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        closeTransport()
         try { unregisterReceiver(permissionReceiver) } catch (_: Exception) { }
         super.onDestroy()
     }
