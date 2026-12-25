@@ -6,6 +6,7 @@ import android.widget.LinearLayout
 import com.s7monitor.core.adapter.BusConfig
 import com.s7monitor.core.adapter.BusSpeed
 import com.s7monitor.usb.MainActivity
+import com.s7monitor.usb.data.AppSettings
 import com.s7monitor.usb.data.PlcProfile
 import com.s7monitor.usb.link.EngineState
 
@@ -68,7 +69,7 @@ class CommunicationScreen(activity: MainActivity) : Screen(activity, ScreenId.CO
     }
 
     override fun update(state: EngineState) {
-        save.isEnabled = !engine.running
+        save.isEnabled = !engine.running && !engine.testing
     }
 }
 
@@ -143,7 +144,7 @@ class SettingsScreen(activity: MainActivity) : Screen(activity, ScreenId.SETTING
                 settings.french = it == 0
                 activity.rebuild()
             })
-            val counts = listOf(0, 4, 8, 16, 32)
+            val counts = AppSettings.MARKER_CHOICES
             general.labelled(
                 tr("Octets de mémentos M à lire et enregistrer", "Marker bytes M to read and record"),
                 spinner(counts.map { if (it == 0) tr("Aucun", "None") else "MB0 - MB${it - 1}" }, counts.indexOf(settings.markerBytes)) { settings.markerBytes = counts[it] }

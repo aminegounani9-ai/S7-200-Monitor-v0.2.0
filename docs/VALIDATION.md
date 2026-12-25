@@ -11,7 +11,7 @@ A successful build or a passing simulation is not proof of PLC communication.
 
 ## Status
 
-0.4.0-alpha2 passes 62 automated tests and lint with the official Android SDK 35. The APK has not been confirmed on a phone or with a PLC yet.
+0.4.0-alpha3 passes 69 automated tests and lint with the official Android SDK 35. The APK has not been confirmed on a phone or with a PLC yet.
 
 | Function | Unit | Simulation | USB hardware | Real PLC |
 |---|---|---|---|---|
@@ -38,13 +38,14 @@ A successful build or a passing simulation is not proof of PLC communication.
 
 Do this with the machine stopped and made safe, and with no other master on the cable.
 
-1. In Micro/WIN, note the port speed, the station address, and the values of a few inputs.
-2. Plug the adapter into the CPU port. Its POWER light must be on: the CPU port feeds it.
-3. Plug the adapter into the phone and allow USB access. The dashboard must show USB "Ready".
-4. In Communication settings, enter the noted speed and station.
-5. Connect to the PLC. Wait up to one minute.
-6. In Diagnostics, export the log, whatever the result.
-7. If values appear, switch one input by hand and compare it with the light on the CPU.
+1. Plug the adapter into the CPU port. Its POWER light must be on: the CPU port feeds it.
+2. Plug the adapter into the phone and allow USB access.
+3. Open **Guided test** and start it. It tries the configured speed, then the others, and keeps the one that works.
+4. When asked, operate a harmless sensor or button by hand for 20 seconds.
+5. Compare the inputs and outputs shown with the lights on the CPU.
+6. Save the report, whatever the result. It holds each step and the raw frames.
+
+The test only reads. If the CPU does not use station 2, set its address in Communication settings first.
 
 How to read the result:
 

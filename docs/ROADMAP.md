@@ -9,12 +9,12 @@
 | 3. History | Changes, interruptions, on/off periods, history stored by the PLC program, filters, timeline, CSV, Excel, PDF | Written. Needs the CPU. |
 | 4. Backup | Partial data export, project file archive, SHA-256, ZIP, comparison | Written. Full backup and restore not started. |
 | 5. Program | AWL import, blocks, networks, cross references | Written. A copy of the compiled block can be read; needs the CPU. Decoding it not started. |
-| 6. Interface | Thirteen modules, French and English | First version. Arabic not started. |
+| 6. Interface | Fourteen modules, French and English | First version. Arabic not started. |
 | 7. Hardware validation | Procedure in VALIDATION.md | To do |
 
 ## Next
 
-1. Run the first hardware test and study its log.
+1. Run the guided test on the CPU 226 and study its report.
 2. Depending on the result: tune MPI mode, or capture PPI mode from Micro/WIN.
 3. Validate each memory area against Micro/WIN, then the timer and counter layout.
 4. Set up the machine history from the AWL export of the real program.

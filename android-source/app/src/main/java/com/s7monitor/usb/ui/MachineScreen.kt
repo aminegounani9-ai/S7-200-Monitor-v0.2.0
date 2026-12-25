@@ -7,17 +7,21 @@ import com.s7monitor.core.export.CsvWriter
 import com.s7monitor.core.history.JournalLayout
 import com.s7monitor.core.history.OnPeriod
 import com.s7monitor.core.history.onPeriods
+import com.s7monitor.core.history.onTimePerDay
 import com.s7monitor.core.plc.DataType
 import com.s7monitor.core.plc.MemoryArea
 import com.s7monitor.core.plc.PlcAddress
 import com.s7monitor.core.s7.S7Client
 import com.s7monitor.usb.MainActivity
+import com.s7monitor.usb.data.AppSettings
 import com.s7monitor.usb.data.EventFilter
+import com.s7monitor.usb.data.MachineSignal
 import com.s7monitor.usb.data.PlcSource
 import com.s7monitor.usb.link.EngineState
 import com.s7monitor.usb.link.MonitorEngine
 import com.s7monitor.usb.link.PlcStatus
 import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * The past of the machine, by origin: what the application saw, what the PLC program stored, and
@@ -25,10 +29,8 @@ import java.time.LocalDate
  */
 class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE) {
     private val plcId = engine.state.profile.id
-    private val signal: Button = ui.button("") { chooseSignal() }
-    private val summary = ui.text("")
-    private val periodList: LinearLayout = ui.column()
-    private var periods = emptyList<OnPeriod>()
+    private val signalNote = ui.muted("")
+    private val signalList: LinearLayout = ui.column()
 
     private val readNow: Button = ui.button(tr("Lire maintenant", "Read now")) { read() }
     private val findDates: Button = ui.button(tr("Chercher des dates", "Find dates")) { findDates() }
@@ -36,19 +38,20 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
     private val sourceList: LinearLayout = ui.column()
     private val recordList: LinearLayout = ui.column()
 
+    private val checkInPlc = tr("Vérifier dans le PLC", "Check in the PLC")
     private var refreshedAt = 0L
     private var shownReading = 0L
 
     init {
         with(ui) {
-            val work = body.card(tr("Marche et arrêt, vus par l'application", "On and off, seen by the application"))
+            val work = body.card(tr("Fonctionnement et défauts", "Running time and faults"))
             work.addView(muted(tr(
-                "Choisissez le signal qui prouve que la machine travaille, par exemple la sortie du moteur. Seul le temps où le téléphone lisait le PLC est compté.",
-                "Choose the signal that proves the machine is working, for example the motor output. Only time when the phone was reading the PLC is counted."
+                "Ajoutez les signaux de la machine : la sortie du moteur pour le temps de fonctionnement, une sortie d'alarme pour les défauts. Seul le temps où le téléphone lisait le PLC est compté.",
+                "Add the machine's signals: the motor output for running time, an alarm output for faults. Only time when the phone was reading the PLC is counted."
             )))
-            work.buttons(signal, button("CSV") { exportPeriods() })
-            work.addView(summary)
-            work.addView(periodList)
+            work.buttons(button(tr("Ajouter un signal", "Add a signal")) { addSignal() }, button("CSV") { exportPeriods() })
+            work.addView(signalNote)
+            work.addView(signalList)
 
             val stored = body.card(tr("Mémorisé par le programme du PLC", "Stored by the PLC program"))
             stored.addView(muted(tr(
@@ -69,7 +72,7 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
                 "Not available here. A recent CPU 226 keeps its last 8 events: power-up, change to RUN, fatal error. Micro/WIN shows them (\"Event History\"), but the read request is not published. A recording of Micro/WIN's USB traffic while it shows them would make it possible to add."
             )))
         }
-        showPeriods()
+        showSignals()
         showStored()
     }
 
@@ -82,48 +85,87 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
             showStored()
         }
         val now = System.currentTimeMillis()
-        if (engine.running && now - refreshedAt > 5000) showPeriods()
+        if (engine.running && now - refreshedAt > 5000) showSignals()
     }
 
-    private fun chooseSignal() = activity.background({ db.changedAddresses(plcId).filter { '.' in it } }) { result ->
-        val available = result.getOrDefault(emptyList())
-        if (available.isEmpty()) activity.toast(tr("Aucun signal enregistré. Connectez-vous d'abord au PLC.", "No signal recorded yet. Connect to the PLC first."))
-        else choose(tr("Signal de marche", "Running signal"), available) { settings.setMachineSignal(plcId, available[it]); showPeriods() }
+    private fun addSignal() {
+        val address = ui.input("Q0.0")
+        val name = ui.input(tr("Nom, par exemple Moteur principal", "Name, for example Main motor"))
+        var fault = false
+        form(tr("Signal de la machine", "Machine signal"), tr("Ajouter", "Add"), listOf(
+            tr("Adresse (entrée I, sortie Q ou mémento M)", "Address (input I, output Q or marker M)") to address,
+            tr("Nom", "Name") to name,
+            tr("Signification à 1", "Meaning when at 1") to ui.spinner(listOf(tr("La machine fonctionne", "The machine is running"), tr("Défaut ou alarme", "Fault or alarm")), 0) { fault = it == 1 }
+        )) {
+            val parsed = PlcAddress.parse(address.text.toString())
+            require(parsed != null && parsed.type == DataType.BIT && parsed.area in RECORDED) { tr("Indiquez un bit, par exemple Q0.0, I0.3 ou M1.2", "Enter one bit, for example Q0.0, I0.3 or M1.2") }
+            // Markers are read only up to the number of bytes chosen in the settings.
+            if (parsed.area == MemoryArea.MARKERS && settings.markerBytes <= parsed.offset) settings.markerBytes = AppSettings.MARKER_CHOICES.first { it > parsed.offset }
+            val others = settings.machineSignals(plcId).filter { it.address != parsed.toString() }
+            settings.setMachineSignals(plcId, others + MachineSignal(parsed.toString(), fault, required(name.text)))
+            showSignals()
+        }
     }
 
-    private fun showPeriods() {
+    private fun showSignals() {
         refreshedAt = System.currentTimeMillis()
-        val address = settings.machineSignal(plcId)
-        signal.text = address.ifEmpty { tr("Choisir le signal", "Choose the signal") }
-        if (address.isEmpty()) return
-        activity.background({ db.stream(EventFilter(plcId = plcId)) { onPeriods(it, address) } }) { result ->
-            if (address != settings.machineSignal(plcId)) return@background
-            result.onFailure { summary.text = it.message }.onSuccess {
-                periods = it
+        val signals = settings.machineSignals(plcId)
+        signalNote.text = if (signals.isEmpty()) tr("Aucun signal pour cette machine.", "No signal for this machine yet.") else ""
+        activity.background({ periods(signals) }) { result ->
+            if (signals != settings.machineSignals(plcId)) return@background
+            result.onFailure { signalNote.text = it.message }.onSuccess { all ->
+                signalList.removeAllViews()
                 val now = System.currentTimeMillis()
-                val seen = it.count { period -> period.startExact }
-                summary.text = if (it.isEmpty()) tr("$address n'a jamais été vu à 1.", "$address was never seen at 1.")
-                else tr("$address : $seen mises en marche vues, ${duration(it.sumOf { p -> p.duration(now) })} de marche observée",
-                    "$address: $seen starts seen, ${duration(it.sumOf { p -> p.duration(now) })} of running time observed")
-                periodList.removeAllViews()
-                it.takeLast(SHOWN).reversed().forEach { period -> periodList.addView(periodView(period, now)) }
-                if (it.size > SHOWN) periodList.addView(ui.muted(tr("Les $SHOWN plus récentes. Le CSV contient tout.", "Latest $SHOWN. The CSV has them all.")))
+                all.forEach { (signal, periods) -> signalList.addView(signalView(signal, periods, now)) }
             }
         }
     }
 
+    private fun periods(signals: List<MachineSignal>): List<Pair<MachineSignal, List<OnPeriod>>> =
+        signals.map { signal -> signal to db.stream(EventFilter(plcId = plcId)) { onPeriods(it, signal.address) } }
+
+    private fun signalView(signal: MachineSignal, periods: List<OnPeriod>, now: Long) = ui.column().apply {
+        setPadding(0, ui.dp(10), 0, ui.dp(4))
+        val color = if (signal.fault) Palette.RED else Palette.GREEN
+        val on = periods.lastOrNull()?.end == null && periods.isNotEmpty()
+        addView(ui.text("${signal.name}  (${signal.address})", 16f, if (on) color else Palette.TEXT, bold = true))
+        val starts = periods.count { it.startExact }
+        val total = duration(periods.sumOf { it.duration(now) })
+        addView(ui.text(when {
+            periods.isEmpty() -> tr("Jamais vu à 1 jusqu'ici.", "Never seen at 1 so far.")
+            signal.fault -> tr("Défauts vus : $starts, durée totale $total", "Faults seen: $starts, total time $total")
+            else -> tr("Temps de fonctionnement : $total\nMises en marche vues : $starts", "Running time: $total\nStarts seen: $starts")
+        }))
+        onTimePerDay(periods, now, ZoneId.systemDefault()).entries.take(DAYS).forEach { (day, time) -> addView(ui.muted("$day   ${duration(time)}")) }
+        with(ui) {
+            buttons(
+                button(tr("Détail", "Details")) { showDetail(signal, periods, now) },
+                button(tr("Retirer", "Remove")) { removeSignal(signal) }
+            )
+        }
+    }
+
+    private fun showDetail(signal: MachineSignal, periods: List<OnPeriod>, now: Long) = ui.message(
+        "${signal.name} (${signal.address})",
+        periods.takeLast(SHOWN).reversed().joinToString("\n\n") { "${duration(it.duration(now))}\n${startText(it)}\n${endText(it)}" }
+            .ifEmpty { tr("Rien d'enregistré.", "Nothing recorded.") } +
+            if (periods.size > SHOWN) "\n\n" + tr("Les $SHOWN plus récentes. Le CSV contient tout.", "Latest $SHOWN. The CSV has them all.") else ""
+    )
+
+    /** The recorded changes stay in the history: only the name goes. */
+    private fun removeSignal(signal: MachineSignal) = ui.confirm(
+        signal.name, tr("Retirer ce signal de l'écran ? L'historique enregistré est conservé.", "Remove this signal from the screen? The recorded history is kept."), tr("Retirer", "Remove")
+    ) {
+        settings.setMachineSignals(plcId, settings.machineSignals(plcId) - signal)
+        showSignals()
+    }
+
     private fun startText(period: OnPeriod) = formatTime(period.start).take(19) +
-        if (period.startExact) "" else tr(" (déjà en marche)", " (already on)")
+        if (period.startExact) "" else tr(" (déjà à 1)", " (already on)")
 
     private fun endText(period: OnPeriod) = period.end?.let {
         formatTime(it).take(19) + if (period.endExact) "" else tr(" (fin non vue)", " (end not seen)")
-    } ?: tr("en marche", "still on")
-
-    private fun periodView(period: OnPeriod, now: Long) = ui.column().apply {
-        setPadding(0, ui.dp(6), 0, ui.dp(2))
-        addView(ui.text(duration(period.duration(now)), 15f, if (period.end == null) Palette.GREEN else Palette.TEXT, bold = true))
-        addView(ui.muted("${startText(period)}\n${endText(period)}"))
-    }
+    } ?: tr("encore à 1", "still on")
 
     private fun duration(milliseconds: Long): String {
         val seconds = milliseconds / 1000
@@ -131,12 +173,13 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
     }
 
     private fun exportPeriods() {
-        val shown = periods
-        val now = System.currentTimeMillis()
-        if (shown.isEmpty()) return activity.toast(tr("Rien à exporter.", "Nothing to export."))
-        activity.saveDocument("machine-${settings.machineSignal(plcId)}.csv", "text/csv") { output ->
-            CsvWriter.write(output, listOf(tr("Début", "Start"), tr("Fin", "End"), tr("Durée (s)", "Duration (s)")), shown.asSequence().map {
-                listOf(startText(it), endText(it), "${it.duration(now) / 1000}")
+        val signals = settings.machineSignals(plcId)
+        if (signals.isEmpty()) return activity.toast(tr("Ajoutez d'abord un signal.", "Add a signal first."))
+        activity.saveDocument("machine-history.csv", "text/csv") { output ->
+            val now = System.currentTimeMillis()
+            val header = listOf(tr("Signal", "Signal"), tr("Adresse", "Address"), tr("Début", "Start"), tr("Fin", "End"), tr("Durée (s)", "Duration (s)"))
+            CsvWriter.write(output, header, periods(signals).asSequence().flatMap { (signal, periods) ->
+                periods.map { listOf(signal.name, signal.address, startText(it), endText(it), "${it.duration(now) / 1000}") }
             })
         }
     }
@@ -186,7 +229,7 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
         val name = ui.input(tr("Nom, par exemple Heures de marche", "Name, for example Running hours"))
         val address = ui.input("VD200")
         val unit = ui.input(tr("Unité, par exemple h", "Unit, for example h"))
-        form(tr("Valeur mémorisée", "Stored value"), listOf(tr("Nom", "Name") to name, tr("Adresse", "Address") to address, tr("Unité", "Unit") to unit)) {
+        form(tr("Valeur mémorisée", "Stored value"), checkInPlc, listOf(tr("Nom", "Name") to name, tr("Adresse", "Address") to address, tr("Unité", "Unit") to unit)) {
             val parsed = requireNotNull(PlcAddress.parse(address.text.toString())?.takeIf { it.type != DataType.ELEMENT }) {
                 tr("Adresse non valide. Les compteurs C et temporisateurs T ne sont pas encore décodés.", "Not a valid address. Counters C and timers T are not decoded yet.")
             }
@@ -204,7 +247,7 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
         val unit = ui.input(tr("Unité de la valeur", "Unit of the value"))
         val types = listOf(DataType.WORD, DataType.DWORD, DataType.BYTE)
         var type = DataType.WORD
-        form(tr("Journal dans la mémoire V", "Journal in V memory"), listOf(
+        form(tr("Journal dans la mémoire V", "Journal in V memory"), checkInPlc, listOf(
             tr("Nom", "Name") to name,
             tr("Premier octet (VB)", "First byte (VB)") to start,
             tr("Octets par enregistrement", "Bytes per record") to size,
@@ -244,11 +287,11 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
         }
     }
 
-    private fun form(title: String, fields: List<Pair<String, android.view.View>>, accept: () -> Unit) {
+    private fun form(title: String, action: String, fields: List<Pair<String, android.view.View>>, accept: () -> Unit) {
         val content = ui.column().apply { setPadding(ui.dp(20), 0, ui.dp(20), 0) }
         with(ui) { fields.forEach { (label, view) -> content.labelled(label, view) } }
         val dialog = AlertDialog.Builder(activity).setTitle(title).setView(android.widget.ScrollView(activity).apply { addView(content) })
-            .setPositiveButton(tr("Vérifier dans le PLC", "Check in the PLC"), null).setNegativeButton(tr("Annuler", "Cancel"), null).show()
+            .setPositiveButton(action, null).setNegativeButton(tr("Annuler", "Cancel"), null).show()
         // Set here so that a mistake keeps the form open.
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             try {
@@ -286,5 +329,7 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
 
     private companion object {
         const val SHOWN = 100
+        const val DAYS = 7
+        val RECORDED = setOf(MemoryArea.INPUTS, MemoryArea.OUTPUTS, MemoryArea.MARKERS)
     }
 }

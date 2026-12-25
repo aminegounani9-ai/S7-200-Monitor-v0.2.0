@@ -1,11 +1,31 @@
 package com.s7monitor.core.history
 
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
 /**
  * A time during which a signal was seen at 1. When a bound is not exact, the signal was already
  * at 1 when observation began, or still at 1 when it ended. [end] is null while it is at 1 now.
  */
 data class OnPeriod(val start: Long, val startExact: Boolean, val end: Long?, val endExact: Boolean) {
     fun duration(now: Long): Long = (end ?: now) - start
+}
+
+/** Observed ON time in milliseconds for each calendar day, newest first. A period over midnight is split. */
+fun onTimePerDay(periods: List<OnPeriod>, now: Long, zone: ZoneId): Map<LocalDate, Long> {
+    val days = sortedMapOf<LocalDate, Long>(reverseOrder())
+    for (period in periods) {
+        var start = period.start
+        val end = period.end ?: now
+        while (start < end) {
+            val day = Instant.ofEpochMilli(start).atZone(zone).toLocalDate()
+            val stop = minOf(end, day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
+            days[day] = (days[day] ?: 0) + stop - start
+            start = stop
+        }
+    }
+    return days
 }
 
 /**

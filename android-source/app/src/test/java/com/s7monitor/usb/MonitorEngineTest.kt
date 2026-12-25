@@ -12,6 +12,8 @@ import com.s7monitor.core.history.onPeriods
 import com.s7monitor.core.plc.MemoryArea
 import com.s7monitor.core.plc.PlcAddress
 import com.s7monitor.core.s7.CpuMode
+import com.s7monitor.core.validation.TestItem
+import com.s7monitor.core.validation.TestResult
 import com.s7monitor.usb.data.AppSettings
 import com.s7monitor.usb.data.EventFilter
 import com.s7monitor.usb.data.MonitorDb
@@ -138,6 +140,23 @@ class MonitorEngineTest {
         assertEquals(listOf("" to "42", "2002-12-25 14:30:00" to "7"), db.records(1).map { it.plcTime to it.value })
         assertEquals(setOf(refused), engine.state.sourceProblems.keys)
         assertEquals(PlcStatus.ONLINE, engine.state.plc)
+    }
+
+    @Test fun guidedTestRunsAloneAndKeepsItsResults() {
+        assertThrows(IllegalStateException::class.java) { engine.guidedTest(false) {} }
+        settings.liveTestAuthorisedAt = 1
+        simulated.plcPresent = false
+        var result: TestResult? = null
+        engine.guidedTest(true) { result = it.getOrThrow() }
+        engine.start()
+        assertTrue("monitoring waits for the test", !engine.running)
+        waitFor("test") { result != null }
+        assertEquals(null, result!!.speed)
+        assertEquals(TestItem.entries.size, engine.testSteps.size)
+        simulated.plcPresent = true
+        engine.start()
+        waitFor("online after the test") { engine.state.plc == PlcStatus.ONLINE }
+        assertThrows(IllegalStateException::class.java) { engine.guidedTest(false) {} }
     }
 
     @Test fun answersScreenRequestsAndRefusals() {

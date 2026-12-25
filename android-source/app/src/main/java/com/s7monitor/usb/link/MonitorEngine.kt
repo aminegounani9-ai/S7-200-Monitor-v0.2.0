@@ -25,9 +25,14 @@ import com.s7monitor.core.plc.PlcAddress
 import com.s7monitor.core.plc.PlcValue
 import com.s7monitor.core.s7.CpuMode
 import com.s7monitor.core.s7.S7Client
+import com.s7monitor.core.validation.GuidedTest
+import com.s7monitor.core.validation.TestItem
+import com.s7monitor.core.validation.TestResult
+import com.s7monitor.core.validation.TestStep
 import com.s7monitor.usb.data.AppSettings
 import com.s7monitor.usb.data.MonitorDb
 import com.s7monitor.usb.data.PlcProfile
+import java.time.LocalDate
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -79,6 +84,20 @@ class MonitorEngine(
         private set
 
     val running: Boolean get() = run != null
+
+    /** Main thread only. Set while a guided test uses the adapter. */
+    var testing = false
+        private set
+    @Volatile private var testCancelled = false
+
+    /** Main thread only. Results of the current or last test, kept while the user visits other screens. */
+    var testSteps = emptyList<TestStep>()
+        private set
+    var testCurrent: TestItem? = null
+        private set
+
+    /** One user of the adapter at a time, including a worker that is still closing its connection. */
+    private val adapterLock = Any()
 
     private class Run(val profile: PlcProfile, val monitor: LinkMonitor) {
         @Volatile var active = true
@@ -133,13 +152,13 @@ class MonitorEngine(
     fun adapterDescription(): String? = adapter.describe()
 
     fun selectProfile(profile: PlcProfile) {
-        check(!running) { "Stop monitoring before changing PLC" }
+        check(!running && !testing) { "Stop monitoring before changing PLC" }
         settings.selectedPlc = profile.id
         publish { EngineState(usb = it.usb, profile = profile) }
     }
 
     fun start() {
-        if (running) return
+        if (running || testing) return
         check(settings.liveTestAuthorisedAt > 0) { "Live tests are not authorised" }
         check(adapter.status() == UsbStatus.READY) { "Adapter is not ready" }
         val next = Run(db.profile(settings.selectedPlc), LinkMonitor())
@@ -148,7 +167,38 @@ class MonitorEngine(
         publish { EngineState(usb = adapter.status(), plc = PlcStatus.CONNECTING, profile = next.profile) }
         // Not startForegroundService: Android kills the app if that service is stopped before it shows.
         context.startService(Intent(context, MonitorService::class.java))
-        Thread({ work(next) }, "plc-link").start()
+        Thread({ synchronized(adapterLock) { work(next) } }, "plc-link").start()
+    }
+
+    /** Runs the guided test instead of monitoring. Listeners are told of each step; [done] comes on the main thread. */
+    fun guidedTest(copyProgram: Boolean, done: (Result<TestResult>) -> Unit) {
+        check(!running && !testing) { "Stop monitoring before the test" }
+        check(settings.liveTestAuthorisedAt > 0) { "Live tests are not authorised" }
+        testing = true
+        testCancelled = false
+        testSteps = emptyList()
+        val profile = db.profile(settings.selectedPlc)
+        // Large enough to keep every frame of the test for the report.
+        monitor = LinkMonitor(capacity = 20_000)
+        val test = GuidedTest(
+            adapter::open, monitor, profile.bus, settings.timeoutMs, LocalDate.now().year + 1, copyProgram,
+            cancelled = { testCancelled },
+            starting = { item -> main.post { testCurrent = item; publish { it } } },
+            finished = { step -> main.post { testSteps = testSteps + step; publish { it } } }
+        )
+        Thread({
+            val result = runCatching { synchronized(adapterLock) { test.run() } }
+            main.post {
+                testing = false
+                testCurrent = null
+                refreshUsb()
+                done(result)
+            }
+        }, "plc-test").start()
+    }
+
+    fun cancelTest() {
+        testCancelled = true
     }
 
     fun stop() {

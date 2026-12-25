@@ -72,7 +72,7 @@ class DashboardScreen(activity: MainActivity) : Screen(activity, ScreenId.DASHBO
         lastRead.text = state.samples.values.maxOfOrNull { it.timestamp }?.let(::formatTime) ?: "-"
         problem.text = state.problem?.let(::layerText).orEmpty()
         connect.text = if (engine.running) tr("Déconnecter", "Disconnect") else tr("Connecter au PLC", "Connect to PLC")
-        connect.isEnabled = engine.running || state.usb == UsbStatus.READY
+        connect.isEnabled = !engine.testing && (engine.running || state.usb == UsbStatus.READY)
         permission.isEnabled = state.usb == UsbStatus.NO_PERMISSION
         // The event list changes slowly; do not query the database on every poll.
         val now = System.currentTimeMillis()
@@ -267,18 +267,24 @@ internal fun traceLine(entry: TraceEntry) =
     "${formatTime(entry.timestamp)} ${entry.direction} ${entry.data.toHex()}${entry.note}"
 
 internal fun exportLog(activity: MainActivity) {
+    val log = diagnosticLog(activity)
+    activity.saveDocument("s7-200-diagnostic.txt", "text/plain") { output -> output.bufferedWriter().use(log) }
+}
+
+/** Captures the state now, and returns what writes it. */
+internal fun diagnosticLog(activity: MainActivity): (java.io.Writer) -> Unit {
     val state = activity.app.engine.state
-    val entries = activity.app.engine.monitor.entries()
+    val monitor = activity.app.engine.monitor
+    val entries = monitor.entries()
+    val stats = monitor.stats()
     val adapter = activity.app.engine.adapterDescription()
-    activity.saveDocument("s7-200-diagnostic.txt", "text/plain") { output ->
-        output.bufferedWriter().use { writer ->
-            writer.write("S7-200 Monitor ${activity.app.versionName}\n${formatTime(System.currentTimeMillis())}\n")
-            writer.write("Android ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MODEL}\n$adapter\n")
-            writer.write("PLC ${state.plc}, station ${state.profile.station}, local ${state.profile.localStation}, ${state.profile.speed.label}\n")
-            writer.write("CPU '${state.cpuIdentification}', adapter '${state.adapterIdentity}', PDU ${state.pduLength}\n")
-            writer.write("Problem: ${state.problem?.layer} ${state.problem?.message}\n${state.stats}\n\n")
-            entries.forEach { writer.write(traceLine(it) + "\n") }
-        }
+    return { writer ->
+        writer.write("S7-200 Monitor ${activity.app.versionName}\n${formatTime(System.currentTimeMillis())}\n")
+        writer.write("Android ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MODEL}\n$adapter\n")
+        writer.write("PLC ${state.plc}, station ${state.profile.station}, local ${state.profile.localStation}, ${state.profile.speed.label}\n")
+        writer.write("CPU '${state.cpuIdentification}', adapter '${state.adapterIdentity}', PDU ${state.pduLength}\n")
+        writer.write("Problem: ${state.problem?.layer} ${state.problem?.message}\n$stats\n\n")
+        entries.forEach { writer.write(traceLine(it) + "\n") }
     }
 }
 

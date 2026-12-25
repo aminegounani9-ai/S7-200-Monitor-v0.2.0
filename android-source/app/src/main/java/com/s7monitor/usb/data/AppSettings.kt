@@ -3,6 +3,9 @@ package com.s7monitor.usb.data
 import android.content.Context
 import java.util.Locale
 
+/** What a bit means on the machine: it is working, or it has a fault. */
+data class MachineSignal(val address: String, val fault: Boolean, val name: String)
+
 class AppSettings(context: Context) {
     private val store = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -36,13 +39,24 @@ class AppSettings(context: Context) {
     fun lastSeen(plcId: Long): Long = store.getLong("lastSeen.$plcId", 0)
     fun setLastSeen(plcId: Long, time: Long) = store.edit().putLong("lastSeen.$plcId", time).apply()
 
-    /** The signal that shows the machine is working, chosen by the user. */
-    fun machineSignal(plcId: Long): String = store.getString("machine.$plcId", "").orEmpty()
-    fun setMachineSignal(plcId: Long, address: String) = store.edit().putString("machine.$plcId", address).apply()
+    /** Signals the user named for a machine, in the order they were added. */
+    fun machineSignals(plcId: Long): List<MachineSignal> = store.getString("signals.$plcId", "").orEmpty().lines().mapNotNull { line ->
+        val parts = line.split('|', limit = 3)
+        if (parts.size == 3) MachineSignal(parts[0], parts[1] == "FAULT", parts[2]) else null
+    }
+
+    fun setMachineSignals(plcId: Long, signals: List<MachineSignal>) = store.edit().putString("signals.$plcId", signals.joinToString("\n") {
+        "${it.address}|${if (it.fault) "FAULT" else "RUN"}|${it.name.replace('\n', ' ')}"
+    }).apply()
 
     fun watchList(plcId: Long): List<String> =
         store.getString("watch.$plcId", "").orEmpty().split(' ').filter { it.isNotEmpty() }
 
     fun setWatchList(plcId: Long, addresses: List<String>) =
         store.edit().putString("watch.$plcId", addresses.joinToString(" ")).apply()
+
+    companion object {
+        /** Offered lengths of the marker area to record. The last one is the whole area. */
+        val MARKER_CHOICES = listOf(0, 4, 8, 16, 32)
+    }
 }

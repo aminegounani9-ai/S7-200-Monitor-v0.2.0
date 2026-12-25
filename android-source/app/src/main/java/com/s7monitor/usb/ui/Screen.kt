@@ -15,6 +15,7 @@ import com.s7monitor.usb.link.MonitorEngine
 
 enum class ScreenId(private val fr: String, private val en: String, val create: (MainActivity) -> Screen) {
     DASHBOARD("Tableau de bord", "Dashboard", ::DashboardScreen),
+    TEST("Test guidé", "Guided test", ::TestScreen),
     ONLINE("Surveillance en ligne", "Online monitoring", ::OnlineScreen),
     IO("Entrées / Sorties", "Inputs / Outputs", ::IoScreen),
     DIAGNOSTICS("Diagnostic", "Diagnostics", ::DiagnosticsScreen),

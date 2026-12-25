@@ -5,7 +5,9 @@ import com.s7monitor.core.plc.DataType
 import com.s7monitor.core.plc.MemoryArea
 import org.junit.Assert.*
 import org.junit.Test
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 
 class OnPeriodsTest {
     private fun signal(time: Long, new: String, evidence: Evidence = Evidence.SEEN) =
@@ -37,6 +39,23 @@ class OnPeriodsTest {
         listOf(OnPeriod(2, false, 40, false)),
         periods(online(1), signal(2, "1", Evidence.FIRST_READ), stopped(40))
     )
+}
+
+class OnTimePerDayTest {
+    private val zone = ZoneId.of("Africa/Algiers")
+    private fun at(text: String) = LocalDateTime.parse(text).atZone(zone).toInstant().toEpochMilli()
+
+    @Test fun splitsAtMidnightAndCountsUntilNow() {
+        val periods = listOf(
+            OnPeriod(at("2026-12-24T23:00:00"), true, at("2026-12-25T01:30:00"), true),
+            OnPeriod(at("2026-12-25T10:00:00"), true, null, false)
+        )
+        val hour = 3_600_000L
+        assertEquals(
+            listOf(LocalDate.of(2026, 12, 25) to hour * 5 / 2, LocalDate.of(2026, 12, 24) to hour),
+            onTimePerDay(periods, at("2026-12-25T11:00:00"), zone).toList()
+        )
+    }
 }
 
 class PlcJournalTest {
