@@ -1,0 +1,274 @@
+package com.s7monitor.usb
+
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
+import android.os.Build
+import android.os.Bundle
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.graphics.Typeface
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+
+class MainActivity : Activity() {
+    private lateinit var usbManager: UsbManager
+    private lateinit var reportView: TextView
+    private lateinit var usbStateView: TextView
+    private lateinit var plcStateView: TextView
+    private var french = true
+    private var lastReport = ""
+    private val permissionAction = "com.s7monitor.usb.USB_PERMISSION"
+    private val siemensVid = 0x0908
+
+    private val permissionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != permissionAction) return
+            val device = getUsbDeviceExtra(intent)
+            val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            if (device != null && granted) showDevice(device, true)
+            else {
+                setUsbState(false)
+                reportView.text = tr(
+                    "Autorisation USB refusée. Débranchez/rebranchez l'adaptateur puis réessayez.",
+                    "USB permission denied. Reconnect the adapter and try again."
+                )
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getUsbDeviceExtra(intent: Intent): UsbDevice? =
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+        else intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
+        buildScreen()
+        val filter = IntentFilter(permissionAction)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(permissionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(permissionReceiver, filter)
+        scanDevices()
+    }
+
+    private fun buildScreen() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(22), dp(20), dp(18))
+            setBackgroundColor(0xFF0B1220.toInt())
+        }
+        val scroll = ScrollView(this)
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleBlock = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleBlock.addView(label("S7-200 MONITOR", 23f, 0xFFF4F7FB.toInt(), true))
+        titleBlock.addView(label("SIEMENS · CPU 226 · USB DIAGNOSTIC", 11f, 0xFF93A4B8.toInt(), false))
+        top.addView(titleBlock, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val language = Button(this).apply {
+            text = "FR / EN"
+            setOnClickListener {
+                french = !french
+                buildScreen()
+            }
+        }
+        top.addView(language)
+        content.addView(top)
+        content.addView(space(18))
+
+        val statusRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val usbCard = statusCard(tr("ADAPTATEUR USB", "USB ADAPTER"), tr("Non vérifié", "Not checked"))
+        val plcCard = statusCard("PLC / PPI", tr("Non connecté", "Not connected"))
+        usbStateView = usbCard.second
+        plcStateView = plcCard.second
+        statusRow.addView(usbCard.first, LinearLayout.LayoutParams(0, dp(100), 1f))
+        val gap = View(this); statusRow.addView(gap, LinearLayout.LayoutParams(dp(10), 1))
+        statusRow.addView(plcCard.first, LinearLayout.LayoutParams(0, dp(100), 1f))
+        content.addView(statusRow)
+        content.addView(space(14))
+
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val scan = Button(this).apply {
+            text = tr("DÉTECTER USB", "SCAN USB")
+            setOnClickListener { scanDevices() }
+        }
+        val copy = Button(this).apply {
+            text = tr("COPIER RAPPORT", "COPY REPORT")
+            setOnClickListener { copyReport() }
+        }
+        buttons.addView(scan, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        buttons.addView(copy, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        content.addView(buttons)
+        content.addView(space(14))
+
+        content.addView(label(tr("ÉTAT DU CPU", "CPU STATUS"), 13f, 0xFF8FA3B8.toInt(), true))
+        val cpuInfo = panel()
+        cpuInfo.addView(label("RUN   —     STOP   —", 18f, 0xFFF4F7FB.toInt(), true))
+        cpuInfo.addView(label(tr("En attente d'une communication PPI validée.", "Waiting for a verified PPI connection."), 12f, 0xFF9AABC0.toInt(), false))
+        content.addView(cpuInfo)
+        content.addView(space(12))
+
+        content.addView(label(tr("ENTRÉES NUMÉRIQUES · I", "DIGITAL INPUTS · I"), 13f, 0xFF8FA3B8.toInt(), true))
+        content.addView(ioPlaceholder("I0.0 … I15.7"))
+        content.addView(space(12))
+        content.addView(label(tr("SORTIES NUMÉRIQUES · Q", "DIGITAL OUTPUTS · Q"), 13f, 0xFF8FA3B8.toInt(), true))
+        content.addView(ioPlaceholder("Q0.0 … Q15.7"))
+        content.addView(space(12))
+
+        content.addView(label(tr("RAPPORT USB", "USB REPORT"), 13f, 0xFF8FA3B8.toInt(), true))
+        reportView = TextView(this).apply {
+            text = tr("Appuyez sur DÉTECTER USB avec l'adaptateur Siemens branché via OTG.", "Tap SCAN USB with the Siemens adapter connected through OTG.")
+            textSize = 12f
+            setTextColor(0xFFD8E2EF.toInt())
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setBackgroundColor(0xFF172338.toInt())
+            typeface = Typeface.MONOSPACE
+        }
+        content.addView(reportView)
+        content.addView(space(12))
+        val warning = panel()
+        warning.addView(label(tr("IMPORTANT · LECTURE SEULE", "IMPORTANT · READ ONLY"), 12f, 0xFFF6C66B.toInt(), true))
+        warning.addView(label(tr(
+            "Cette version vérifie uniquement la détection USB et les descripteurs. Elle ne lit pas encore le protocole PPI, RUN/STOP réel, ni les entrées/sorties. N'utilisez jamais Write/Force pour ce test.",
+            "This version only checks USB detection and descriptors. It does not yet read PPI, real RUN/STOP, or I/O states. Never use Write/Force for this test."
+        ), 12f, 0xFFB9C7D8.toInt(), false))
+        content.addView(warning)
+
+        scroll.addView(content)
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+    }
+
+    private fun statusCard(title: String, status: String): Pair<LinearLayout, TextView> {
+        val card = panel()
+        card.addView(label(title, 11f, 0xFF8FA3B8.toInt(), true))
+        val state = label(status, 16f, 0xFFF4F7FB.toInt(), true)
+        card.addView(state)
+        return Pair(card, state)
+    }
+
+    private fun panel() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        setBackgroundColor(0xFF172338.toInt())
+    }
+
+    private fun ioPlaceholder(range: String) = TextView(this).apply {
+        text = "$range\n${tr("Données indisponibles · PLC non connecté", "Data unavailable · PLC not connected")}"
+        textSize = 12f
+        setTextColor(0xFFB9C7D8.toInt())
+        setPadding(dp(14), dp(13), dp(14), dp(13))
+        setBackgroundColor(0xFF172338.toInt())
+    }
+
+    private fun label(text: String, size: Float, color: Int, bold: Boolean) = TextView(this).apply {
+        this.text = text
+        textSize = size
+        setTextColor(color)
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+    }
+
+    private fun space(height: Int) = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(height)) }
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun tr(fr: String, en: String) = if (french) fr else en
+
+    private fun setUsbState(connected: Boolean) {
+        usbStateView.text = if (connected) "USB détecté" else tr("Non connecté", "Not connected")
+        usbStateView.setTextColor(if (connected) 0xFF55D6A0.toInt() else 0xFFF4F7FB.toInt())
+        plcStateView.text = tr("PPI non validé", "PPI not verified")
+        plcStateView.setTextColor(0xFFF6C66B.toInt())
+    }
+
+    private fun scanDevices() {
+        val devices = usbManager.deviceList.values.toList()
+        if (devices.isEmpty()) {
+            setUsbState(false)
+            lastReport = tr("Aucun périphérique USB détecté. Vérifiez OTG et le câble.", "No USB device detected. Check OTG and cable.")
+            reportView.text = lastReport
+            return
+        }
+        val siemens = devices.firstOrNull { it.vendorId == siemensVid }
+        if (siemens == null) {
+            setUsbState(false)
+            lastReport = devices.joinToString("\n\n") { describeDevice(it, usbManager.hasPermission(it)) }
+            reportView.text = lastReport
+            return
+        }
+        if (usbManager.hasPermission(siemens)) showDevice(siemens, true)
+        else {
+            val intent = Intent(permissionAction).setPackage(packageName)
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_MUTABLE else 0
+            val pending = PendingIntent.getBroadcast(this, 0, intent, flags)
+            usbManager.requestPermission(siemens, pending)
+            setUsbState(true)
+            reportView.text = tr("Adaptateur Siemens détecté. En attente de l'autorisation Android…", "Siemens adapter detected. Waiting for Android permission…")
+        }
+    }
+
+    private fun showDevice(device: UsbDevice, permission: Boolean) {
+        setUsbState(true)
+        lastReport = describeDevice(device, permission)
+        reportView.text = lastReport
+    }
+
+    private fun describeDevice(device: UsbDevice, permission: Boolean): String = buildString {
+        appendLine("USB DEVICE")
+        appendLine("Manufacturer: ${device.manufacturerName ?: "Not supplied"}")
+        appendLine("Product: ${device.productName ?: "Not supplied"}")
+        appendLine("VID: 0x${device.vendorId.toString(16).uppercase().padStart(4, '0')} (${device.vendorId})")
+        appendLine("PID: 0x${device.productId.toString(16).uppercase().padStart(4, '0')} (${device.productId})")
+        appendLine("Device ID: ${device.deviceId}")
+        appendLine("Device name: ${device.deviceName}")
+        appendLine("USB permission: ${if (permission) "GRANTED" else "NOT GRANTED"}")
+        appendLine("Interfaces: ${device.interfaceCount}")
+        for (i in 0 until device.interfaceCount) {
+            val intf = device.getInterface(i)
+            appendLine("\nINTERFACE $i · id=${intf.id}")
+            appendLine("Class=${intf.interfaceClass}, subclass=${intf.interfaceSubclass}, protocol=${intf.interfaceProtocol}")
+            appendLine("Endpoints=${intf.endpointCount}")
+            for (e in 0 until intf.endpointCount) {
+                val ep = intf.getEndpoint(e)
+                val direction = if (ep.direction == UsbConstants.USB_DIR_IN) "IN" else "OUT"
+                val type = when (ep.type) {
+                    UsbConstants.USB_ENDPOINT_XFER_BULK -> "BULK"
+                    UsbConstants.USB_ENDPOINT_XFER_INT -> "INTERRUPT"
+                    UsbConstants.USB_ENDPOINT_XFER_CONTROL -> "CONTROL"
+                    UsbConstants.USB_ENDPOINT_XFER_ISOC -> "ISOCHRONOUS"
+                    else -> "UNKNOWN"
+                }
+                appendLine("  EP$e: $direction / $type / addr=0x${ep.address.toString(16)} / maxPacket=${ep.maxPacketSize}")
+            }
+        }
+        appendLine("\nRESULT: USB enumeration only. PPI communication is NOT verified.")
+    }
+
+    private fun copyReport() {
+        if (lastReport.isBlank()) {
+            Toast.makeText(this, tr("Aucun rapport à copier", "No report to copy"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("S7-200 USB report", lastReport))
+        Toast.makeText(this, tr("Rapport copié", "Report copied"), Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onDestroy() {
+        try { unregisterReceiver(permissionReceiver) } catch (_: Exception) { }
+        super.onDestroy()
+    }
+}
