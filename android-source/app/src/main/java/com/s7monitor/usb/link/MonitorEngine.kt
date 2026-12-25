@@ -90,6 +90,8 @@ class MonitorEngine(
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }
         if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        // The flag does not exist before Android 13. A forged broadcast only re-reads the USB status.
+        //noinspection UnspecifiedRegisterReceiverFlag
         else context.registerReceiver(receiver, filter)
         refreshUsb()
     }

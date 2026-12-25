@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-feature android:name="android.hardware.usb.host" android:required="true" />
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -31,10 +32,12 @@
                 android:resource="@xml/usb_devices" />
         </activity>
 
+        <!-- USB permission for the adapter satisfies this service type; lint only knows the manifest permissions. -->
         <service
             android:name=".link.MonitorService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice"
+            tools:ignore="ForegroundServicePermission" />
 
         <provider
             android:name=".data.BackupProvider"
