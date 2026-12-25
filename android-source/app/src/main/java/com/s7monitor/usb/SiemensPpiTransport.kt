@@ -68,6 +68,65 @@ class SiemensPpiTransport(
     }
 
     /**
+     * PPI master exchange: SD2 request, E5 acknowledgement, SD1 poll,
+     * then an SD2 slave response. The caller supplies an S7 PDU.
+     * Adapter baud-rate programming is not implemented or assumed.
+     */
+    @Synchronized
+    fun exchangePpi(pdu: ByteArray, station: Int = 2, localStation: Int = 0, timeoutMs: Int = 250): ByteArray {
+        require(station in 0..126 && localStation in 0..126)
+        write(PpiFrameCodec.encodeSd2(station, localStation, 0x6C, pdu))
+        val ack = readPpiFrame(timeoutMs)
+        check(ack.size == 1 && (ack[0].toInt() and 0xFF) == PpiFrameCodec.ACK) {
+            "Expected PPI E5 acknowledgement"
+        }
+        var poll = 0x5C
+        repeat(6) {
+            write(PpiFrameCodec.encodeSd1(station, localStation, poll))
+            val response = readPpiFrame(timeoutMs)
+            if (response.size == 1 && (response[0].toInt() and 0xFF) == PpiFrameCodec.ACK) {
+                poll = if (poll == 0x5C) 0x7C else 0x5C
+            } else {
+                val decoded = PpiFrameCodec.decodeSd2(response) ?: error("Invalid PPI SD2 response")
+                check(decoded.destination == localStation && decoded.source == station) {
+                    "Unexpected PPI response station addresses"
+                }
+                return decoded.payload
+            }
+        }
+        error("PPI response not received after polling")
+    }
+
+    private fun readPpiFrame(timeoutMs: Int): ByteArray {
+        val first = read(timeoutMs, 1)
+        check(first.size == 1) { "PPI response timeout" }
+        return when (first[0].toInt() and 0xFF) {
+            PpiFrameCodec.ACK -> first
+            PpiFrameCodec.SD1 -> first + readExact(5, timeoutMs)
+            PpiFrameCodec.SD2 -> {
+                val header = readExact(3, timeoutMs)
+                val length = header[0].toInt() and 0xFF
+                check((header[1].toInt() and 0xFF) == length &&
+                    (header[2].toInt() and 0xFF) == PpiFrameCodec.SD2) { "Invalid PPI SD2 header" }
+                first + header + readExact(length + 2, timeoutMs)
+            }
+            else -> error("Unknown PPI frame delimiter")
+        }
+    }
+
+    private fun readExact(size: Int, timeoutMs: Int): ByteArray {
+        val result = ByteArray(size)
+        var offset = 0
+        while (offset < size) {
+            val chunk = read(timeoutMs, size - offset)
+            if (chunk.isEmpty()) error("PPI frame read timeout ($offset/$size)")
+            chunk.copyInto(result, offset)
+            offset += chunk.size
+        }
+        return result
+    }
+
+    /**
      * Raw adapter write primitive. Callers must only send validated,
      * documented protocol frames. No write/force/programming functions exist.
      */
@@ -108,11 +167,18 @@ object PpiFrameCodec {
         val payload: ByteArray
     )
 
+    fun encodeSd1(destination: Int, source: Int, control: Int): ByteArray {
+        require(destination in 0..126 && source in 0..126 && control in 0..255)
+        val body = byteArrayOf(destination.toByte(), source.toByte(), control.toByte())
+        val checksum = body.fold(0) { acc, byte -> (acc + (byte.toInt() and 0xFF)) and 0xFF }
+        return byteArrayOf(SD1.toByte()) + body + byteArrayOf(checksum.toByte(), END.toByte())
+    }
+
     /** Build an SD2 frame. This only encodes bytes; it does not grant token ownership. */
     fun encodeSd2(destination: Int, source: Int, control: Int, payload: ByteArray): ByteArray {
         require(destination in 0..126 && source in 0..126 && control in 0..255)
-        val length = 3 + payload.size + 1 // DA + SA + FC + payload + FCS
-        require(length in 4..255)
+        val length = 3 + payload.size // DA + SA + FC + payload
+        require(length in 3..249)
         val body = ByteArray(3 + payload.size)
         body[0] = destination.toByte()
         body[1] = source.toByte()
