@@ -1,63 +1,23 @@
 name: Build Android APK
-# PPI transport source and USB interface diagnostics are compiled from android-source/.
 
 on:
   workflow_dispatch:
+  pull_request:
   push:
-    branches: [ main ]
+    branches: [ main, "develop/**" ]
+    tags: [ "v*" ]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
+    defaults:
+      run:
+        working-directory: android-source
     steps:
       - uses: actions/checkout@v4
-
-      - name: Extract Android project
-        run: |
-          unzip -q S7-200-Monitor-Android-Project.zip
-          test -f S7-200-Monitor/settings.gradle.kts
-          test -f S7-200-Monitor/app/src/main/java/com/s7monitor/usb/MainActivity.kt
-
-      - name: Use maintained Android source
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -f android-source/settings.gradle.kts ]; then
-            cp -a android-source/. S7-200-Monitor/
-          else
-            mkdir -p android-source
-            cp -a S7-200-Monitor/. android-source/
-            git add -f android-source
-            if ! git diff --cached --quiet -- android-source; then
-              git config user.name "github-actions[bot]"
-              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              git commit -m "Publish extracted Android source"
-              git push
-            fi
-          fi
-
-      - name: Align Java and Kotlin JVM targets
-        run: |
-          cat >> S7-200-Monitor/app/build.gradle.kts <<'GRADLE'
-          
-          android {
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-          }
-          
-          tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-          }
-          GRADLE
 
       - uses: actions/setup-java@v4
         with:
@@ -68,28 +28,50 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Configure Android SDK
+      - name: Install Android SDK packages
         shell: bash
         run: |
-          set -euo pipefail
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found under $ANDROID_HOME/cmdline-tools"
-            find "$ANDROID_HOME" -maxdepth 4 -type f -name sdkmanager || true
-            exit 1
-          fi
-          echo "Using $SDKMANAGER"
-          set +o pipefail
-          yes | "$SDKMANAGER" --licenses >/dev/null
-          set -o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Build debug APK
-        working-directory: S7-200-Monitor
-        run: gradle assembleDebug --no-daemon
+      - name: Run the tests
+        run: gradle :plc-core:test :app:testDebugUnitTest --no-daemon
+
+      - name: Build and check the APK
+        run: gradle :app:assembleDebug :app:lintDebug --no-daemon
+
+      - name: Name the APK after its version
+        run: |
+          VERSION="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)"
+          mkdir -p out
+          cp app/build/outputs/apk/debug/app-debug.apk "out/S7-200-Monitor-$VERSION.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: S7-200-Monitor-debug-apk
-          path: S7-200-Monitor/app/build/outputs/apk/debug/app-debug.apk
+          path: android-source/out/*.apk
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: reports
+          path: |
+            android-source/plc-core/build/reports
+            android-source/app/build/reports
+
+  # A version tag keeps its APK for good; workflow artifacts expire.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: S7-200-Monitor-debug-apk
+      - run: gh release create "$GITHUB_REF_NAME" *.apk --repo "$GITHUB_REPOSITORY" --prerelease --title "$GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}

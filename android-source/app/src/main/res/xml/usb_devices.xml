@@ -1,0 +1,4 @@
+<resources>
+    <!-- Siemens PC Adapter USB 6ES7 972-0CB20-0XA0: 0908:0004 -->
+    <usb-device vendor-id="2312" product-id="4" />
+</resources>

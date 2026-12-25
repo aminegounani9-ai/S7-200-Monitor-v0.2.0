@@ -1,0 +1,327 @@
+package com.s7monitor.usb.link
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import com.s7monitor.core.LinkException
+import com.s7monitor.core.LinkLayer
+import com.s7monitor.core.LinkMonitor
+import com.s7monitor.core.LinkStats
+import com.s7monitor.core.S7ErrorException
+import com.s7monitor.core.adapter.PcAdapterSession
+import com.s7monitor.core.history.ChangeDetector
+import com.s7monitor.core.history.EventCategory
+import com.s7monitor.core.history.PlcEvent
+import com.s7monitor.core.plc.MemoryArea
+import com.s7monitor.core.plc.PlcAddress
+import com.s7monitor.core.plc.PlcValue
+import com.s7monitor.core.s7.CpuMode
+import com.s7monitor.core.s7.S7Client
+import com.s7monitor.usb.data.AppSettings
+import com.s7monitor.usb.data.MonitorDb
+import com.s7monitor.usb.data.PlcProfile
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+/** OFFLINE: not asked to connect. ONLINE: the CPU answered an S7 request on this connection. */
+enum class PlcStatus { OFFLINE, CONNECTING, ONLINE, RETRYING }
+
+class Sample(val data: ByteArray, val timestamp: Long)
+
+data class EngineState(
+    val usb: UsbStatus = UsbStatus.ABSENT,
+    val plc: PlcStatus = PlcStatus.OFFLINE,
+    val profile: PlcProfile,
+    /** Why the last attempt failed, with the layer that failed. */
+    val problem: LinkException? = null,
+    val cpuMode: CpuMode = CpuMode.UNKNOWN,
+    val cpuIdentification: String = "",
+    val adapterIdentity: String = "",
+    val pduLength: Int = 0,
+    /** Last values read. They keep their own timestamp and are stale unless [plc] is ONLINE. */
+    val samples: Map<MemoryArea, Sample> = emptyMap(),
+    val watch: Map<PlcAddress, Result<PlcValue>> = emptyMap(),
+    val stats: LinkStats = LinkStats()
+)
+
+/**
+ * Runs the PLC connection on one background thread: connect, poll, record changes, reconnect.
+ * State is published on the main thread.
+ */
+class MonitorEngine(
+    private val context: Context,
+    private val db: MonitorDb,
+    private val settings: AppSettings,
+    private val adapter: AdapterSource = AndroidAdapterSource(context)
+) {
+    private val main = Handler(Looper.getMainLooper())
+    private val listeners = mutableSetOf<(EngineState) -> Unit>()
+    private val tasks = LinkedBlockingQueue<Task>()
+
+    /** Main thread only. Each run has its own flag, so a stopped worker can never restart itself. */
+    private var run: Run? = null
+
+    var monitor = LinkMonitor()
+        private set
+
+    var state = EngineState(profile = db.profile(settings.selectedPlc))
+        private set
+
+    val running: Boolean get() = run != null
+
+    private class Run(val profile: PlcProfile, val monitor: LinkMonitor) {
+        @Volatile var active = true
+    }
+
+    private class Task(val run: Run?, val work: (S7Client) -> Unit, val fail: (Exception) -> Unit)
+
+    init {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = refreshUsb()
+        }
+        val filter = IntentFilter(PERMISSION_ACTION).apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else context.registerReceiver(receiver, filter)
+        refreshUsb()
+    }
+
+    fun addListener(listener: (EngineState) -> Unit) {
+        listeners += listener
+        listener(state)
+    }
+
+    fun removeListener(listener: (EngineState) -> Unit) {
+        listeners -= listener
+    }
+
+    fun refreshUsb() = publish { it.copy(usb = adapter.status()) }
+
+    fun requestPermission() {
+        val intent = Intent(PERMISSION_ACTION).setPackage(context.packageName)
+        // Mutable because Android adds the answer to the intent.
+        val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+        adapter.requestPermission(PendingIntent.getBroadcast(context, 0, intent, flags))
+    }
+
+    fun adapterDescription(): String? = adapter.describe()
+
+    fun selectProfile(profile: PlcProfile) {
+        check(!running) { "Stop monitoring before changing PLC" }
+        settings.selectedPlc = profile.id
+        publish { EngineState(usb = it.usb, profile = profile) }
+    }
+
+    fun start() {
+        if (running) return
+        check(settings.liveTestAuthorisedAt > 0) { "Live tests are not authorised" }
+        check(adapter.status() == UsbStatus.READY) { "Adapter is not ready" }
+        val next = Run(db.profile(settings.selectedPlc), LinkMonitor())
+        run = next
+        monitor = next.monitor
+        publish { EngineState(usb = adapter.status(), plc = PlcStatus.CONNECTING, profile = next.profile) }
+        // Not startForegroundService: Android kills the app if that service is stopped before it shows.
+        context.startService(Intent(context, MonitorService::class.java))
+        Thread({ work(next) }, "plc-link").start()
+    }
+
+    fun stop() {
+        val current = run ?: return
+        current.active = false
+        run = null
+        tasks.offer(Task(null, {}, {})) // wakes the worker
+        context.stopService(Intent(context, MonitorService::class.java))
+        publish { it.copy(plc = PlcStatus.OFFLINE, cpuMode = CpuMode.UNKNOWN) }
+    }
+
+    /** Runs [work] between two polls. [done] is called on the main thread. */
+    fun <T> request(work: (S7Client) -> T, done: (Result<T>) -> Unit) {
+        val current = run
+        if (current == null || state.plc != PlcStatus.ONLINE) {
+            done(Result.failure(LinkException(LinkLayer.PLC, "PLC not connected")))
+            return
+        }
+        tasks.offer(Task(
+            current,
+            { client -> val value = work(client); main.post { done(Result.success(value)) } },
+            { error -> main.post { done(Result.failure(error)) } }
+        ))
+    }
+
+    private fun publish(change: (EngineState) -> EngineState) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { publish(change) }
+            return
+        }
+        state = change(state)
+        listeners.toList().forEach { it(state) }
+    }
+
+    /** Publishes from a worker, unless that run was stopped in the meantime. */
+    private fun publish(run: Run, change: (EngineState) -> EngineState) {
+        main.post { if (run === this.run) publish(change) }
+    }
+
+    private fun work(run: Run) {
+        val detector = ChangeDetector()
+        var lastMode = CpuMode.UNKNOWN
+        var attempt = 0
+        var everOnline = false
+        record(run, EventCategory.MONITORING, detail = "Monitoring started")
+        while (run.active) {
+            var online = false
+            try {
+                adapter.open().use { port ->
+                    val session = PcAdapterSession(port, run.profile.bus, run.monitor, settings.timeoutMs)
+                    try {
+                        session.openAdapter()
+                        session.connectPlc()
+                        val client = S7Client(session, run.monitor).apply { setup() }
+                        val identification = optional { client.readIdentification() }.orEmpty()
+                        online = true
+                        attempt = 0
+                        record(run, EventCategory.CONNECTION, newValue = "ONLINE", detail = if (everOnline) "Reconnected" else "Connected")
+                        everOnline = true
+                        publish(run) {
+                            it.copy(
+                                plc = PlcStatus.ONLINE, problem = null, pduLength = client.pduLength,
+                                cpuIdentification = identification, adapterIdentity = session.adapterIdentity.orEmpty()
+                            )
+                        }
+                        val unsupported = mutableSetOf<MemoryArea>()
+                        var modeSupported = true
+                        while (run.active) {
+                            val started = System.nanoTime()
+                            val samples = poll(run, client, detector, unsupported)
+                            var mode = CpuMode.UNKNOWN
+                            if (modeSupported) {
+                                val read = optional { client.readCpuMode() }
+                                modeSupported = read != null
+                                mode = read ?: CpuMode.UNKNOWN
+                            }
+                            if (mode != CpuMode.UNKNOWN && mode != lastMode) {
+                                // The first reading is a starting point, not a transition.
+                                if (lastMode != CpuMode.UNKNOWN) {
+                                    record(run, EventCategory.CPU_MODE, oldValue = lastMode.name, newValue = mode.name)
+                                }
+                                lastMode = mode
+                            }
+                            val watch = settings.watchList(run.profile.id).mapNotNull(PlcAddress::parse)
+                                .associateWith { address -> refusable { client.read(address) } }
+                            publish(run) {
+                                it.copy(
+                                    samples = it.samples + samples, watch = watch, cpuMode = mode, stats = run.monitor.stats()
+                                )
+                            }
+                            serve(run, client, started)
+                        }
+                    } finally {
+                        session.close()
+                    }
+                }
+            } catch (error: Exception) {
+                val problem = error as? LinkException ?: LinkException(LinkLayer.APP, error.message ?: error.javaClass.simpleName, error)
+                run.monitor.info("${problem.layer}: ${problem.message}")
+                if (online) {
+                    detector.markGap()
+                    record(run, EventCategory.CONNECTION, oldValue = "ONLINE", newValue = "LOST", detail = "${problem.layer}: ${problem.message}")
+                } else if (attempt == 0) {
+                    // One line per outage: repeated retries would bury the real history.
+                    record(run, EventCategory.COMMUNICATION_ERROR, detail = "${problem.layer}: ${problem.message}")
+                }
+                publish(run) {
+                    it.copy(
+                        usb = adapter.status(), plc = PlcStatus.RETRYING, problem = problem,
+                        cpuMode = CpuMode.UNKNOWN, stats = run.monitor.stats()
+                    )
+                }
+                rejectTasks()
+                pause(run, RETRY_SECONDS[attempt.coerceAtMost(RETRY_SECONDS.lastIndex)] * 1000L)
+                attempt++
+            }
+        }
+        rejectTasks()
+        record(run, EventCategory.MONITORING, detail = "Monitoring stopped")
+    }
+
+    private fun poll(run: Run, client: S7Client, detector: ChangeDetector, unsupported: MutableSet<MemoryArea>): Map<MemoryArea, Sample> {
+        val lengths = linkedMapOf(MemoryArea.INPUTS to 16, MemoryArea.OUTPUTS to 16)
+        if (settings.markerBytes > 0) lengths[MemoryArea.MARKERS] = settings.markerBytes
+        val samples = mutableMapOf<MemoryArea, Sample>()
+        for ((area, length) in lengths) {
+            if (area in unsupported) continue
+            val data = optional { client.readRange(area, 0, length) }
+            if (data == null) {
+                unsupported += area
+                record(run, EventCategory.COMMUNICATION_ERROR, address = area.symbol, detail = "The PLC refused to read this area")
+                continue
+            }
+            val now = System.currentTimeMillis()
+            samples[area] = Sample(data, now)
+            db.add(detector.update(area, data).map { change ->
+                PlcEvent(
+                    now, run.profile.id, run.profile.name, EventCategory.of(area), change.address,
+                    if (change.old) "1" else "0", if (change.new) "1" else "0",
+                    if (change.afterGap) "Changed during an interruption, exact time unknown" else ""
+                )
+            })
+        }
+        return samples
+    }
+
+    /** Waits for the next poll while answering requests from the screens. */
+    private fun serve(run: Run, client: S7Client, started: Long) {
+        while (run.active) {
+            val wait = settings.refreshMs - (System.nanoTime() - started) / 1_000_000
+            val task = (if (wait > 0) tasks.poll(wait, TimeUnit.MILLISECONDS) else tasks.poll()) ?: return
+            if (task.run !== run) continue
+            try {
+                task.work(client)
+            } catch (error: S7ErrorException) {
+                task.fail(error)
+            } catch (error: Exception) {
+                task.fail(error)
+                throw error
+            }
+        }
+    }
+
+    private fun pause(run: Run, duration: Long) {
+        val end = System.nanoTime() + duration * 1_000_000
+        while (run.active) {
+            val remaining = (end - System.nanoTime()) / 1_000_000
+            if (remaining <= 0) return
+            tasks.poll(remaining, TimeUnit.MILLISECONDS)?.fail?.invoke(LinkException(LinkLayer.PLC, "PLC not connected"))
+        }
+    }
+
+    private fun rejectTasks() {
+        while (true) (tasks.poll() ?: return).fail(LinkException(LinkLayer.PLC, "PLC not connected"))
+    }
+
+    /** Null when the PLC refuses the request. Any other failure ends the connection. */
+    private fun <T> optional(block: () -> T): T? = refusable(block).getOrNull()
+
+    private fun <T> refusable(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (error: S7ErrorException) {
+        Result.failure(error)
+    }
+
+    private fun record(
+        run: Run, category: EventCategory, address: String = "", oldValue: String = "", newValue: String = "", detail: String = ""
+    ) = db.add(listOf(PlcEvent(System.currentTimeMillis(), run.profile.id, run.profile.name, category, address, oldValue, newValue, detail)))
+
+    private companion object {
+        const val PERMISSION_ACTION = "com.s7monitor.usb.USB_PERMISSION"
+        val RETRY_SECONDS = intArrayOf(2, 5, 10, 30)
+    }
+}

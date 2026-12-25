@@ -1,0 +1,51 @@
+# Tests and validation status
+
+A successful build or a passing simulation is not proof of PLC communication.
+
+## Levels
+
+1. **Unit tests**: `gradle :plc-core:test :app:testDebugUnitTest`. Frames, checksums, addresses, history rules and database, exports, backup integrity, AWL parsing.
+2. **Protocol simulation**: same command. `SimulatedAdapter` answers as libnodave describes. It is a test fixture and is not part of the APK.
+3. **USB hardware**: the phone and the adapter.
+4. **Real PLC**: the CPU 226.
+
+## Status
+
+| Function | Unit | Simulation | USB hardware | Real PLC |
+|---|---|---|---|---|
+| Adapter detection and permission | - | - | Confirmed by the owner on 0.3.x | - |
+| USB interface opening (new code) | - | - | To do | - |
+| Adapter wake-up and configuration | Passed | Passed | To do | - |
+| Connection to the CPU | - | Passed | - | To do |
+| Reading I, Q, M, V, SM | Passed | Passed | - | To do |
+| Reading AI, AQ, T, C | Passed | Passed | - | To do |
+| CPU RUN/STOP | - | Passed | - | To do, may be refused |
+| Change detection | Passed | - | - | To do |
+| Reconnection | - | Passed | To do | To do |
+| History database, upgrade from 0.3.x | Passed | - | - | - |
+| CSV, Excel | Passed | - | - | - |
+| PDF | - | - | - | - |
+| Backup SHA-256 | Passed | - | - | - |
+| AWL import, cross references | Passed on a written sample | - | - | To do with a real export |
+| Program upload, restore | Not implemented | | | |
+
+## First hardware test
+
+Do this with the machine stopped and made safe, and with no other master on the cable.
+
+1. In Micro/WIN, note the port speed, the station address, and the values of a few inputs.
+2. Plug the adapter into the CPU port. Its POWER light must be on: the CPU port feeds it.
+3. Plug the adapter into the phone and allow USB access. The dashboard must show USB "Ready".
+4. In Communication settings, enter the noted speed and station.
+5. Connect to the PLC. Wait up to one minute.
+6. In Diagnostics, export the log, whatever the result.
+7. If values appear, switch one input by hand and compare it with the light on the CPU.
+
+How to read the result:
+
+| Reported layer | Meaning |
+|---|---|
+| USB | Cable, OTG or permission |
+| Adapter | The adapter does not understand our messages |
+| PLC link | The adapter works but the CPU does not answer: speed, station or bus mode |
+| PLC answer | The CPU answers and refuses a request |
