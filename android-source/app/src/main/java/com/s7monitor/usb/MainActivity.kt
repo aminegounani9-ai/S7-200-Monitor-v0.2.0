@@ -163,8 +163,8 @@ class MainActivity : Activity() {
 
         content.addView(label(tr("ÉTAT DU CPU", "CPU STATUS"), 13f, 0xFF8FA3B8.toInt(), true))
         val cpuInfo = panel()
-        cpuInfo.addView(label("RUN   —     STOP   —", 18f, 0xFFF4F7FB.toInt(), true))
-        cpuInfo.addView(label(tr("En attente d'une communication PPI validée.", "Waiting for a verified PPI connection."), 12f, 0xFF9AABC0.toInt(), false))
+        cpuInfo.addView(label(tr("RUN / STOP : NON LU", "RUN / STOP: NOT READ"), 18f, 0xFFF6C66B.toInt(), true))
+        cpuInfo.addView(label(tr("Le statut CPU n'est pas encore implémenté. Aucune valeur n'est simulée.", "CPU mode reading is not implemented yet. No value is simulated."), 12f, 0xFF9AABC0.toInt(), false))
         content.addView(cpuInfo)
         content.addView(space(12))
 
@@ -180,7 +180,7 @@ class MainActivity : Activity() {
         content.addView(label(tr("RUN / STOP : non disponible via cette lecture PPI actuelle", "RUN / STOP: not yet supported by this PPI read implementation"), 12f, 0xFFF6C66B.toInt(), false))
         content.addView(space(12))
 
-        content.addView(label(tr("RAPPORT USB", "USB REPORT"), 13f, 0xFF8FA3B8.toInt(), true))
+        content.addView(label(tr("RAPPORT USB / PPI", "USB / PPI REPORT"), 13f, 0xFF8FA3B8.toInt(), true))
         reportView = TextView(this).apply {
             text = tr("Appuyez sur DÉTECTER USB avec l'adaptateur Siemens branché via OTG.", "Tap SCAN USB with the Siemens adapter connected through OTG.")
             textSize = 12f
@@ -194,8 +194,8 @@ class MainActivity : Activity() {
         val warning = panel()
         warning.addView(label(tr("IMPORTANT · LECTURE SEULE", "IMPORTANT · READ ONLY"), 12f, 0xFFF6C66B.toInt(), true))
         warning.addView(label(tr(
-            "Cette version vérifie uniquement la détection USB et les descripteurs. Elle ne lit pas encore le protocole PPI, RUN/STOP réel, ni les entrées/sorties. N'utilisez jamais Write/Force pour ce test.",
-            "This version only checks USB detection and descriptors. It does not yet read PPI, real RUN/STOP, or I/O states. Never use Write/Force for this test."
+            "Lecture seule : connexion PPI/S7 expérimentale, lecture des zones I/Q et export CSV. RUN/STOP n'est pas encore pris en charge. Aucun Write/Force ni commande de contrôle PLC.",
+            "Read-only: experimental PPI/S7 connection, I/Q area reads and CSV export. RUN/STOP is not yet supported. No PLC Write/Force or control commands."
         ), 12f, 0xFFB9C7D8.toInt(), false))
         content.addView(warning)
 
@@ -279,6 +279,7 @@ class MainActivity : Activity() {
         selectedDevice = device
         setUsbState(true)
         transportButton.isEnabled = permission
+        ppiButton.isEnabled = permission
         plcStateView.text = tr("PPI non vérifié", "PPI not verified")
         lastReport = describeDevice(device, permission)
         reportView.text = lastReport
@@ -315,14 +316,15 @@ class MainActivity : Activity() {
         ioExecutor.execute {
             var candidate: SiemensPpiTransport? = null
             try {
-                candidate = SiemensPpiTransport(usbManager, device)
-                candidate.open().getOrThrow()
-                val client = S7PpiReadClient(candidate, station = 2, localStation = 0)
+                val opened = SiemensPpiTransport(usbManager, device)
+                candidate = opened
+                opened.open().getOrThrow()
+                val client = S7PpiReadClient(opened, station = 2, localStation = 0)
                 client.connect()
                 val inputs = client.readInputOutput(0x81, 0, 16)
                 val outputs = client.readInputOutput(0x82, 0, 16)
                 runOnUiThread {
-                    transport = candidate
+                    transport = opened
                     ppiClient = client
                     transportStateView.text = tr("USB ouvert", "USB open")
                     transportStateView.setTextColor(0xFF55D6A0.toInt())
