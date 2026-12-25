@@ -1,5 +1,5 @@
 name: Build Android APK
-# PPI transport source is compiled in the extracted Android project.
+# PPI transport source and USB interface diagnostics are compiled from android-source/.
 
 on:
   workflow_dispatch:
