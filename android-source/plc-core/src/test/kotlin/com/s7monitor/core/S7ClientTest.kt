@@ -32,6 +32,28 @@ class S7ClientTest {
         assertEquals("22", value.hex)
     }
 
+    @Test fun copiesTheProgramBlockAndClosesTheSession() {
+        val block = ByteArray(250) { it.toByte() }
+        adapter.program = block
+        assertArrayEquals(block, client().readBlock(PlcBlock.PROGRAM))
+        assertFalse(adapter.uploadOpen)
+    }
+
+    @Test fun protectedProgramIsReportedAsRefused() {
+        val client = client()
+        val error = assertThrows(S7ErrorException::class.java) { client.readBlock(PlcBlock.PROGRAM) }
+        assertTrue(error.message!!, "protection" in error.message!!)
+        adapter.memory[MemoryArea.INPUTS.code] = ByteArray(16)
+        assertEquals(1, client.readRange(MemoryArea.INPUTS, 0, 1).size)
+    }
+
+    @Test fun readsAnAreaUpToWhereTheCpuEnds() {
+        adapter.memory[MemoryArea.VARIABLES.code] = ByteArray(5120)
+        val client = client()
+        assertEquals(5120, client.readAvailable(MemoryArea.VARIABLES).size)
+        assertThrows(S7ErrorException::class.java) { client.readAvailable(MemoryArea.MARKERS) }
+    }
+
     @Test fun readsInputsAndSplitsLargeRanges() {
         adapter.memory[0x81] = bytes(0x05, 0x80)
         adapter.memory[0x84] = ByteArray(10240) { (it * 7).toByte() }
@@ -106,6 +128,18 @@ class ReadOnlyGuardTest {
         for (hex in listOf("32 07 00 00 00 01 00 08 00 00 00 01 12 04 11 47 02 00", "32 07 00 00 00 01 00 0C 00 00 00 01 12 08 12 48 0E 00 00 00 00 00")) {
             assertFalse(S7ReadOnlyGuard.isAllowed(hexToBytes(hex)))
         }
+    }
+
+    @Test fun uploadPassesOnlyForTheProgramAndDataBlocks() {
+        fun start(name: String) = job(*intArrayOf(0x1D, 0, 0, 0, 0, 0, 0, 0, 9), *name.map { it.code }.toIntArray())
+        assertTrue(S7ReadOnlyGuard.isAllowed(start("_0800001A")))
+        assertTrue(S7ReadOnlyGuard.isAllowed(start("_0A00001A")))
+        assertFalse("system block", S7ReadOnlyGuard.isAllowed(start("_0B00000A")))
+        assertFalse("destination P", S7ReadOnlyGuard.isAllowed(start("_0800001P")))
+        for (function in listOf(0x1E, 0x1F)) assertTrue(S7ReadOnlyGuard.isAllowed(job(function, 0, 0, 0, 0, 0, 0, 7)))
+        // Download 1A-1C, control 28 and stop 29 in the shape of an upload step.
+        for (function in listOf(0x05, 0x1A, 0x1B, 0x1C, 0x28, 0x29)) assertFalse(S7ReadOnlyGuard.isAllowed(job(function, 0, 0, 0, 0, 0, 0, 7)))
+        assertFalse(S7ReadOnlyGuard.isAllowed(job(0x1E, 0, 0, 0, 0, 0, 0, 7) + bytes(1)))
     }
 
     @Test fun blocksTrailingBytesAndDataInReads() {

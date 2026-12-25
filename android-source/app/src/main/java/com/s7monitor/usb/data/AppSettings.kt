@@ -32,6 +32,14 @@ class AppSettings(context: Context) {
         get() = store.getLong("liveTestAuthorisedAt", 0)
         set(value) = store.edit().putLong("liveTestAuthorisedAt", value).apply()
 
+    /** Last time the PLC was being monitored, or 0 after a normal stop. Android can kill the app without notice. */
+    fun lastSeen(plcId: Long): Long = store.getLong("lastSeen.$plcId", 0)
+    fun setLastSeen(plcId: Long, time: Long) = store.edit().putLong("lastSeen.$plcId", time).apply()
+
+    /** The signal that shows the machine is working, chosen by the user. */
+    fun machineSignal(plcId: Long): String = store.getString("machine.$plcId", "").orEmpty()
+    fun setMachineSignal(plcId: Long, address: String) = store.edit().putString("machine.$plcId", address).apply()
+
     fun watchList(plcId: Long): List<String> =
         store.getString("watch.$plcId", "").orEmpty().split(' ').filter { it.isNotEmpty() }
 

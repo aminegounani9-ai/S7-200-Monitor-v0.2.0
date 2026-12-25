@@ -42,12 +42,24 @@ This configuration puts the adapter in **MPI** mode. The configuration bytes for
 
 ## Read-only protection
 
-`S7ReadOnlyGuard` checks each S7 request just before it is sent. It lets three requests through: setup (`F0`), read variable (`04`) and read status list. Everything else is refused, including write, force, RUN, STOP, clock and program transfer. The code contains no builder for those requests.
+`S7ReadOnlyGuard` checks each S7 request just before it is sent. It lets through setup (`F0`), read variable (`04`), read status list, and the upload steps below for two blocks. Everything else is refused, including write, force, RUN, STOP, clock, block delete and program download. The code contains no builder for those requests.
 
 The adapter still takes part in the bus as a station, so it can disturb another master even though it writes nothing.
 
-## Program upload
+## Copy of the program block
 
-libnodave uploads blocks with the S7 services `1D`, `1E` and `1F`. These services read, but they open a session in the CPU and are not validated with this adapter and CPU. They are not implemented and the guard refuses them.
+Three S7 services copy a block out of the CPU: start `1D`, next part `1E`, end `1F`. Block names on an S7-200 are `_0800001A` for the program and `_0A00001A` for the data block.
 
-An S7-200 stores compiled code. Symbol names and comments exist only in the original project. If the CPU has a password, upload may be refused.
+| Point | Source |
+|---|---|
+| Requests and answer layout | libnodave: `initUpload`, `doUpload`, `endUpload`, used by its S7-200 test `testPPI.c` |
+| Same requests and block names, reported on CPU 214 and 222 | [open-ppi-bridge](https://github.com/humbertogamez23/open-ppi-bridge). It keeps one header byte as data; libnodave's layout is used here. |
+| Through this adapter, on a CPU 226 | **Unproven** |
+
+The guard accepts only these exact names. The system block `_0B00000A` is refused because it holds the password settings. The end request is always sent, even after an error. A CPU protected by a password refuses, and nothing here works around that.
+
+The result is compiled code, without symbol names or comments. No reliable published decoder was found, so the application archives the block and compares copies, but does not show it as a program.
+
+## History stored by the PLC program
+
+The program can store the result of `READ_RTC`: year, month, day, hour, minute, second in BCD, a reserved byte, then the day of the week (1 is Sunday). "Find dates" searches V memory for that pattern, with a matching day of the week. It suggests places; it does not know what they mean. Journals are read twice, and only records present in both readings are kept, because the PLC can write during a reading.

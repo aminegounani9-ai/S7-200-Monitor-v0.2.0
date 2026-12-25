@@ -19,6 +19,10 @@ class SimulatedAdapter(private val packetSize: Int = 64) : UsbBulkPort {
     var corruptNext = false
     var modeByte: Int? = 0x08
     var pduLength = 240
+    /** Compiled program block, or null when the CPU refuses upload. */
+    var program: ByteArray? = null
+    var uploadOpen = false
+    private var uploaded = 0
     private val incoming = AdapterFrameAssembler()
     private val outgoing = ArrayDeque<ByteArray>()
     private var control = 0x11
@@ -82,6 +86,23 @@ class SimulatedAdapter(private val packetSize: Int = 64) : UsbBulkPort {
             return reply(7, bytes(0, 1, 0x12, 8, 0x12, 0x84, 1, 0, 0, 0, 0, 0), bytes(0xFF, 9, 0, list.size) + list)
         }
         if (request[10].u8() == 0xF0) return reply(3, bytes(0xF0, 0, 0, 1, 0, 1) + u16Bytes(pduLength), ByteArray(0))
+        when (request[10].u8()) {
+            0x1D -> {
+                if (program == null) return reply(3, ByteArray(0), ByteArray(0), 0xD241)
+                uploadOpen = true
+                uploaded = 0
+                return reply(3, bytes(0x1D, 0, 1, 0, 0, 0, 0, 7), ByteArray(0))
+            }
+            0x1E -> {
+                val part = program!!.copyOfRange(uploaded, minOf(uploaded + 100, program!!.size))
+                uploaded += part.size
+                return reply(3, bytes(0x1E, if (uploaded < program!!.size) 1 else 0), u16Bytes(part.size) + bytes(0, 0xFB) + part)
+            }
+            0x1F -> {
+                uploadOpen = false
+                return reply(3, bytes(0x1F), ByteArray(0))
+            }
+        }
         val item = request.copyOfRange(12, 24)
         val area = item[8].u8()
         val source = memory[area] ?: return reply(3, bytes(4, 1), bytes(0x03, 0, 0, 0))

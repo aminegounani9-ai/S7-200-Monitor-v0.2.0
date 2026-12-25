@@ -17,6 +17,8 @@ import com.s7monitor.core.S7ErrorException
 import com.s7monitor.core.adapter.PcAdapterSession
 import com.s7monitor.core.history.ChangeDetector
 import com.s7monitor.core.history.EventCategory
+import com.s7monitor.core.history.JournalEntry
+import com.s7monitor.core.history.JournalLayout
 import com.s7monitor.core.history.PlcEvent
 import com.s7monitor.core.plc.MemoryArea
 import com.s7monitor.core.plc.PlcAddress
@@ -47,7 +49,10 @@ data class EngineState(
     /** Last values read. They keep their own timestamp and are stale unless [plc] is ONLINE. */
     val samples: Map<MemoryArea, Sample> = emptyMap(),
     val watch: Map<PlcAddress, Result<PlcValue>> = emptyMap(),
-    val stats: LinkStats = LinkStats()
+    val stats: LinkStats = LinkStats(),
+    /** Last reading of the history stored by the PLC program, and what failed, by source id. */
+    val sourcesReadAt: Long = 0,
+    val sourceProblems: Map<Long, String> = emptyMap()
 )
 
 /**
@@ -93,7 +98,18 @@ class MonitorEngine(
         // The flag does not exist before Android 13. A forged broadcast only re-reads the USB status.
         //noinspection UnspecifiedRegisterReceiverFlag
         else context.registerReceiver(receiver, filter)
+        closeInterruptedSessions()
         refreshUsb()
+    }
+
+    /** Dates the end of a session that Android killed, so the time since then never looks observed. */
+    private fun closeInterruptedSessions() = db.profiles().forEach { profile ->
+        val seen = settings.lastSeen(profile.id)
+        if (seen == 0L) return@forEach
+        db.add(listOf(PlcEvent(
+            maxOf(seen, db.lastEventTime(profile.id)), profile.id, profile.name, EventCategory.MONITORING, detail = "Monitoring interrupted"
+        )))
+        settings.setLastSeen(profile.id, 0)
     }
 
     fun addListener(listener: (EngineState) -> Unit) {
@@ -158,6 +174,25 @@ class MonitorEngine(
         ))
     }
 
+    /** Reads now what the PLC program stores. The result reaches the screens through [state]. */
+    fun readSources(done: (Result<Unit>) -> Unit) {
+        val current = run
+        request({ client -> readSources(current!!, client) }, done)
+    }
+
+    private fun readSources(run: Run, client: S7Client) {
+        val problems = mutableMapOf<Long, String>()
+        for (source in db.sources(run.profile.id)) {
+            refusable {
+                val now = System.currentTimeMillis()
+                source.address?.let { db.addValue(source, client.read(it).decimal, now) }
+                source.journal?.let { db.addJournal(source, readJournal(client, it), now) }
+            }.onFailure { problems[source.id] = it.message.orEmpty() }
+        }
+        val now = System.currentTimeMillis()
+        publish(run) { it.copy(sourcesReadAt = now, sourceProblems = problems) }
+    }
+
     private fun publish(change: (EngineState) -> EngineState) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             main.post { publish(change) }
@@ -173,10 +208,12 @@ class MonitorEngine(
     }
 
     private fun work(run: Run) {
-        val detector = ChangeDetector()
+        val detector = ChangeDetector { area -> db.lastStates(run.profile.id, EventCategory.of(area)) }
         var lastMode = CpuMode.UNKNOWN
         var attempt = 0
         var everOnline = false
+        var seenAt = 0L
+        var sourcesAt = 0L
         record(run, EventCategory.MONITORING, detail = "Monitoring started")
         while (run.active) {
             var online = false
@@ -223,6 +260,15 @@ class MonitorEngine(
                                     samples = it.samples + samples, watch = watch, cpuMode = mode, stats = run.monitor.stats()
                                 )
                             }
+                            val now = System.currentTimeMillis()
+                            if (now - seenAt > SEEN_INTERVAL_MS) {
+                                seenAt = now
+                                settings.setLastSeen(run.profile.id, now)
+                            }
+                            if (now - sourcesAt > SOURCES_INTERVAL_MS) {
+                                sourcesAt = now
+                                readSources(run, client)
+                            }
                             serve(run, client, started)
                         }
                     } finally {
@@ -252,6 +298,7 @@ class MonitorEngine(
         }
         rejectTasks()
         record(run, EventCategory.MONITORING, detail = "Monitoring stopped")
+        settings.setLastSeen(run.profile.id, 0)
     }
 
     private fun poll(run: Run, client: S7Client, detector: ChangeDetector, unsupported: MutableSet<MemoryArea>): Map<MemoryArea, Sample> {
@@ -271,8 +318,7 @@ class MonitorEngine(
             db.add(detector.update(area, data).map { change ->
                 PlcEvent(
                     now, run.profile.id, run.profile.name, EventCategory.of(area), change.address,
-                    if (change.old) "1" else "0", if (change.new) "1" else "0",
-                    if (change.afterGap) "Changed during an interruption, exact time unknown" else ""
+                    change.old?.let { if (it) "1" else "0" }.orEmpty(), if (change.new) "1" else "0", change.evidence.detail
                 )
             })
         }
@@ -322,8 +368,17 @@ class MonitorEngine(
         run: Run, category: EventCategory, address: String = "", oldValue: String = "", newValue: String = "", detail: String = ""
     ) = db.add(listOf(PlcEvent(System.currentTimeMillis(), run.profile.id, run.profile.name, category, address, oldValue, newValue, detail)))
 
-    private companion object {
-        const val PERMISSION_ACTION = "com.s7monitor.usb.USB_PERMISSION"
-        val RETRY_SECONDS = intArrayOf(2, 5, 10, 30)
+    companion object {
+        /** Read twice: the PLC may be writing a record while we read. Only what both readings show is kept. */
+        fun readJournal(client: S7Client, layout: JournalLayout): List<JournalEntry> {
+            fun read() = layout.decode(client.readRange(MemoryArea.VARIABLES, layout.start, layout.length))
+            val first = read()
+            return read().filter { it in first }
+        }
+
+        private const val PERMISSION_ACTION = "com.s7monitor.usb.USB_PERMISSION"
+        private const val SEEN_INTERVAL_MS = 10_000L
+        private const val SOURCES_INTERVAL_MS = 60_000L
+        private val RETRY_SECONDS = intArrayOf(2, 5, 10, 30)
     }
 }

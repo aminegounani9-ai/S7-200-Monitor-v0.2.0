@@ -5,15 +5,20 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import com.s7monitor.core.adapter.BusSpeed
 import com.s7monitor.core.history.EventCategory
+import com.s7monitor.core.history.JournalEntry
+import com.s7monitor.core.history.JournalLayout
 import com.s7monitor.core.history.PlcEvent
+import com.s7monitor.core.plc.PlcAddress
 import com.s7monitor.usb.data.EventFilter
 import com.s7monitor.usb.data.MonitorDb
+import com.s7monitor.usb.data.PlcSource
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.time.LocalDateTime
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, manifest = Config.NONE)
@@ -55,6 +60,40 @@ class MonitorDbTest {
             }
             assertEquals(1, db.count(EventFilter()))
         }
+    }
+
+    @Test fun upgradeFromVersionTwoKeepsEvents() {
+        MonitorDb(context).use { db ->
+            db.add(listOf(event(10, "I0.0")))
+            db.writableDatabase.apply { execSQL("DROP TABLE plc_source"); execSQL("DROP TABLE plc_record"); version = 2 }
+        }
+        MonitorDb(context).use { db ->
+            assertEquals(1, db.count(EventFilter()))
+            assertEquals(emptyList<PlcSource>(), db.sources(1))
+        }
+    }
+
+    @Test fun plcRecordsAreKeptOnce() = MonitorDb(context).use { db ->
+        val time = LocalDateTime.of(2026, 1, 2, 3, 4, 0)
+        val journal = PlcSource(plcId = 1, name = "Starts", unit = "x", journal = JournalLayout(1000, 10, 20, 8))
+        val saved = journal.copy(id = db.addSource(journal))
+        val hours = PlcSource(plcId = 1, name = "Hours", address = PlcAddress.parse("VD200"))
+        val value = hours.copy(id = db.addSource(hours))
+        assertEquals(listOf(value, saved), db.sources(1))
+        assertEquals(1, db.addJournal(saved, listOf(JournalEntry(time, "1")), 50))
+        assertEquals(1, db.addJournal(saved, listOf(JournalEntry(time, "1"), JournalEntry(time.plusDays(1), "2")), 60))
+        assertEquals(listOf(true, false, true, true), listOf("5", "5", "6", "5").map { db.addValue(value, it, 70) })
+        assertEquals(listOf("5", "6", "5", "2", "1"), db.records(1).map { it.value })
+        assertEquals("2026-01-02 03:04:00", db.records(1).last().plcTime)
+        db.deleteSource(value.id, withRecords = false)
+        assertEquals(5, db.records(1).size)
+        db.deleteSource(saved.id, withRecords = true)
+        assertEquals(3, db.records(1).size)
+    }
+
+    @Test fun lastStatesUseTheNewestEvent() = MonitorDb(context).use { db ->
+        db.add(listOf(event(10, "I0.0"), event(20, "I0.0").copy(oldValue = "1", newValue = "0"), event(5, "I0.1"), event(5, "I0.2", plc = 2)))
+        assertEquals(mapOf("I0.0" to false, "I0.1" to true), db.lastStates(1, EventCategory.INPUT))
     }
 
     @Test fun profilesAreEditedAndTheLastOneIsKept() = MonitorDb(context).use { db ->

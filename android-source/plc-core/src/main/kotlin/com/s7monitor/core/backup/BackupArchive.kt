@@ -13,6 +13,9 @@ enum class BackupKind {
     /** Some memory areas read from the PLC. Cannot restore a PLC. */
     PARTIAL_DATA_EXPORT,
 
+    /** Compiled program block copied from the CPU. Not readable text, and not a full PLC backup. */
+    PROGRAM_BLOCK_COPY,
+
     /** A file the user imported, such as a STEP 7-Micro/WIN project. Not read from the PLC. */
     IMPORTED_PROJECT_FILE
 }

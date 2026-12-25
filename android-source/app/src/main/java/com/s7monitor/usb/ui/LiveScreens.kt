@@ -97,7 +97,7 @@ internal fun TextView.show(value: String, color: Int) {
 internal fun eventSummary(ui: Ui, event: PlcEvent): String {
     val change = if (event.oldValue.isEmpty() && event.newValue.isEmpty()) ""
     else "${event.oldValue.ifEmpty { "-" }} → ${event.newValue}"
-    return listOf(event.address.ifEmpty { categoryText(ui, event.category) }, change, event.detail)
+    return listOf(event.address.ifEmpty { categoryText(ui, event.category) }, change, detailText(ui, event.detail))
         .filter { it.isNotEmpty() }.joinToString("   ")
 }
 

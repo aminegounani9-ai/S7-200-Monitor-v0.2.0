@@ -8,6 +8,8 @@ data class Network(val number: Int, val title: String, val comments: List<String
 
 data class ProgramBlock(val name: String, val kind: String, val title: String, val networks: List<Network>)
 
+data class Hint(val block: String, val network: Int, val instruction: Instruction)
+
 data class Reference(val address: String, val block: String, val network: Int, val line: Int, val mnemonic: String, val writes: Boolean)
 
 /**
@@ -31,6 +33,18 @@ class AwlProgram(val blocks: List<ProgramBlock>) {
         }
     }
 
+    /**
+     * Instructions a program uses to keep a trace of the past: clock reads, counters, interval
+     * timers, tables and data logs. They show where to look, not what is stored.
+     */
+    fun historyHints(): List<Hint> = blocks.flatMap { block ->
+        block.networks.flatMap { network ->
+            network.instructions.filter {
+                it.mnemonic in KEEPS_HISTORY || it.mnemonic == "CALL" && DATA_LOG.matches(it.operands.firstOrNull().orEmpty())
+            }.map { Hint(block.name, network.number, it) }
+        }
+    }
+
     /** Uses of each address, in natural order: I0.2 before I0.10. */
     fun crossReference(filter: String = ""): Map<String, List<Reference>> {
         val wanted = filter.trim()
@@ -47,6 +61,8 @@ class AwlProgram(val blocks: List<ProgramBlock>) {
     companion object {
         private val BLOCK_START = Regex("^(ORGANIZATION_BLOCK|SUBROUTINE_BLOCK|INTERRUPT_BLOCK)\\s+(.+)$", RegexOption.IGNORE_CASE)
         private val NETWORK = Regex("^NETWORK\\s*(\\d*)\\s*(?://\\s*(.*))?$", RegexOption.IGNORE_CASE)
+        private val KEEPS_HISTORY = setOf("TODR", "TODRX", "CTU", "CTD", "CTUD", "BITIM", "CITIM", "ATT")
+        private val DATA_LOG = Regex("DAT\\d+_WRITE.*", RegexOption.IGNORE_CASE)
         private val WRITES_FIRST = setOf("=", "=I", "S", "SI", "R", "RI", "TON", "TOF", "TONR", "CTU", "CTD", "CTUD")
         private val INCREMENTS = setOf("INCB", "INCW", "INCD", "DECB", "DECW", "DECD")
         private val WRITES_SECOND = Regex("^(MOV|BM|[+\\-*/][IDR]$|MUL|DIV|AND[BWD]|OR[BWD]|XOR[BWD]|INV|[A-Z]+_|ATCH).*")

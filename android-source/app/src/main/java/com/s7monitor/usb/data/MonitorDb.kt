@@ -8,7 +8,13 @@ import android.database.sqlite.SQLiteOpenHelper
 import com.s7monitor.core.adapter.BusConfig
 import com.s7monitor.core.adapter.BusSpeed
 import com.s7monitor.core.history.EventCategory
+import com.s7monitor.core.history.JournalEntry
+import com.s7monitor.core.history.JournalLayout
 import com.s7monitor.core.history.PlcEvent
+import com.s7monitor.core.plc.DataType
+import com.s7monitor.core.plc.PlcAddress
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 data class PlcProfile(
     val id: Long = 0,
@@ -31,14 +37,46 @@ data class EventFilter(
     val to: Long? = null
 )
 
-/** PLC profiles and recorded history. Upgrades only ever add tables: history is never dropped. */
-class MonitorDb(context: Context) : SQLiteOpenHelper(context, "s7_io_history.db", null, 2) {
+/** Where the PLC program keeps a trace of the past: one value, or a journal of dated records. */
+data class PlcSource(
+    val id: Long = 0, val plcId: Long, val name: String, val unit: String = "",
+    val address: PlcAddress? = null, val journal: JournalLayout? = null
+) {
+    init { require((address == null) != (journal == null)) { "A source is either a value or a journal" } }
+}
 
-    override fun onCreate(db: SQLiteDatabase) = createVersion2(db)
+/** Something the PLC program stored. [plcTime] comes from the PLC clock and is empty for a plain value. */
+data class PlcRecord(val sourceName: String, val plcTime: String, val value: String, val unit: String, val readAt: Long)
+
+/** PLC profiles and recorded history. Upgrades only ever add tables: history is never dropped. */
+class MonitorDb(context: Context) : SQLiteOpenHelper(context, "s7_io_history.db", null, 3) {
+
+    override fun onCreate(db: SQLiteDatabase) {
+        createVersion2(db)
+        createVersion3(db)
+    }
 
     /** Version 1 (0.3.x) stored whole I/Q images in io_history. That table is left untouched. */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createVersion2(db)
+        if (oldVersion < 3) createVersion3(db)
+    }
+
+    private fun createVersion3(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE plc_source (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, plc_id INTEGER NOT NULL, name TEXT NOT NULL, unit TEXT NOT NULL,
+                address TEXT, start INTEGER, record_size INTEGER, record_count INTEGER,
+                value_offset INTEGER, value_type TEXT)"""
+        )
+        db.execSQL(
+            """CREATE TABLE plc_record (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER NOT NULL, plc_id INTEGER NOT NULL,
+                source_name TEXT NOT NULL, plc_time TEXT NOT NULL, value TEXT NOT NULL, unit TEXT NOT NULL,
+                read_at INTEGER NOT NULL)"""
+        )
+        // The PLC overwrites its journal in a circle: the same record is read many times but kept once.
+        db.execSQL("CREATE UNIQUE INDEX idx_plc_record ON plc_record(source_id, plc_time, value) WHERE plc_time<>''")
     }
 
     private fun createVersion2(db: SQLiteDatabase) {
@@ -123,6 +161,88 @@ class MonitorDb(context: Context) : SQLiteOpenHelper(context, "s7_io_history.db"
         }
     }
 
+    fun sources(plcId: Long): List<PlcSource> =
+        readableDatabase.rawQuery("SELECT * FROM plc_source WHERE plc_id=? ORDER BY name COLLATE NOCASE", arrayOf(plcId.toString())).use { cursor ->
+            List(cursor.count) {
+                cursor.moveToNext()
+                val address = cursor.getString(cursor.getColumnIndexOrThrow("address"))
+                val valueOffset = cursor.getColumnIndexOrThrow("value_offset")
+                PlcSource(
+                    cursor.long("id"), plcId, cursor.text("name"), cursor.text("unit"), address?.let { PlcAddress.parse(it) },
+                    if (address != null) null else JournalLayout(
+                        cursor.long("start").toInt(), cursor.long("record_size").toInt(), cursor.long("record_count").toInt(),
+                        if (cursor.isNull(valueOffset)) null else cursor.getInt(valueOffset), DataType.valueOf(cursor.text("value_type"))
+                    )
+                )
+            }
+        }
+
+    fun addSource(source: PlcSource): Long = writableDatabase.insertOrThrow("plc_source", null, ContentValues().apply {
+        put("plc_id", source.plcId)
+        put("name", source.name)
+        put("unit", source.unit)
+        put("address", source.address?.toString())
+        source.journal?.let {
+            put("start", it.start)
+            put("record_size", it.recordSize)
+            put("record_count", it.count)
+            put("value_offset", it.valueOffset)
+            put("value_type", it.valueType.name)
+        }
+    })
+
+    fun deleteSource(id: Long, withRecords: Boolean) {
+        writableDatabase.delete("plc_source", "id=?", arrayOf(id.toString()))
+        if (withRecords) writableDatabase.delete("plc_record", "source_id=?", arrayOf(id.toString()))
+    }
+
+    /** Keeps journal records not seen before. Returns how many were new. */
+    fun addJournal(source: PlcSource, entries: List<JournalEntry>, readAt: Long): Int = entries.sortedBy { it.time }.count {
+        writableDatabase.insertWithOnConflict(
+            "plc_record", null, record(source, it.time.format(PLC_TIME), it.value, readAt), SQLiteDatabase.CONFLICT_IGNORE
+        ) != -1L
+    }
+
+    /** Keeps a value only when it differs from the last one kept. */
+    fun addValue(source: PlcSource, value: String, readAt: Long): Boolean {
+        val last = readableDatabase.rawQuery(
+            "SELECT value FROM plc_record WHERE source_id=? ORDER BY id DESC LIMIT 1", arrayOf(source.id.toString())
+        ).use { if (it.moveToFirst()) it.getString(0) else null }
+        if (last == value) return false
+        writableDatabase.insertOrThrow("plc_record", null, record(source, "", value, readAt))
+        return true
+    }
+
+    private fun record(source: PlcSource, plcTime: String, value: String, readAt: Long) = ContentValues().apply {
+        put("source_id", source.id)
+        put("plc_id", source.plcId)
+        put("source_name", source.name)
+        put("plc_time", plcTime)
+        put("value", value)
+        put("unit", source.unit)
+        put("read_at", readAt)
+    }
+
+    /** Newest first: by PLC date for journal records, by reading date for plain values. */
+    fun records(plcId: Long, limit: Int = -1): List<PlcRecord> = readableDatabase.rawQuery(
+        "SELECT * FROM plc_record WHERE plc_id=? ORDER BY plc_time='' DESC, plc_time DESC, id DESC LIMIT $limit", arrayOf(plcId.toString())
+    ).use { cursor ->
+        List(cursor.count) {
+            cursor.moveToNext()
+            PlcRecord(cursor.text("source_name"), cursor.text("plc_time"), cursor.text("value"), cursor.text("unit"), cursor.long("read_at"))
+        }
+    }
+
+    /** Last recorded state of each bit, to compare with the first reading of a new session. */
+    fun lastStates(plcId: Long, category: EventCategory): Map<String, Boolean> = readableDatabase.rawQuery(
+        "SELECT address, new_value FROM event WHERE id IN (SELECT MAX(id) FROM event WHERE plc_id=? AND category=? AND address LIKE '%.%' GROUP BY address)",
+        arrayOf(plcId.toString(), category.name)
+    ).use { cursor -> List(cursor.count) { cursor.moveToNext(); cursor.getString(0) to (cursor.getString(1) == "1") }.toMap() }
+
+    fun lastEventTime(plcId: Long): Long = readableDatabase.rawQuery(
+        "SELECT MAX(timestamp_ms) FROM event WHERE plc_id=?", arrayOf(plcId.toString())
+    ).use { it.moveToFirst(); it.getLong(0) }
+
     /** Addresses with at least one recorded change, for the trend selector. */
     fun changedAddresses(plcId: Long): List<String> = readableDatabase.rawQuery(
         "SELECT DISTINCT address FROM event WHERE plc_id=? AND address<>'' ORDER BY address", arrayOf(plcId.toString())
@@ -170,4 +290,8 @@ class MonitorDb(context: Context) : SQLiteOpenHelper(context, "s7_io_history.db"
         EventCategory.valueOf(cursor.text("category")), cursor.text("address"),
         cursor.text("old_value"), cursor.text("new_value"), cursor.text("detail")
     )
+
+    private companion object {
+        val PLC_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
+    }
 }

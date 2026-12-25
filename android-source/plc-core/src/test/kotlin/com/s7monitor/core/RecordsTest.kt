@@ -3,6 +3,7 @@ package com.s7monitor.core
 import com.s7monitor.core.backup.*
 import com.s7monitor.core.export.*
 import com.s7monitor.core.history.ChangeDetector
+import com.s7monitor.core.history.Evidence
 import com.s7monitor.core.plc.MemoryArea
 import com.s7monitor.core.program.AwlProgram
 import org.junit.Assert.*
@@ -16,7 +17,18 @@ import javax.xml.parsers.DocumentBuilderFactory
 class ChangeDetectorTest {
     private val detector = ChangeDetector()
 
-    @Test fun firstSampleIsNotAChange() = assertTrue(detector.update(MemoryArea.INPUTS, bytes(0xFF)).isEmpty())
+    @Test fun firstSampleOnlyGivesAStartingState() {
+        val first = detector.update(MemoryArea.INPUTS, bytes(0b101))
+        assertEquals(listOf("I0.0", "I0.2"), first.map { it.address })
+        assertTrue(first.all { it.old == null && it.evidence == Evidence.FIRST_READ })
+    }
+
+    @Test fun firstSampleCorrectsStatesFromAnEarlierSession() {
+        val known = mapOf("I0.0" to true, "I0.1" to true, "I0.2" to false)
+        val first = ChangeDetector { known }.update(MemoryArea.INPUTS, bytes(0b110))
+        assertEquals(listOf("I0.0" to false, "I0.2" to true), first.map { it.address to it.new })
+        assertTrue(first.all { it.evidence == Evidence.WHILE_STOPPED })
+    }
 
     @Test fun reportsEachBit() {
         detector.update(MemoryArea.INPUTS, bytes(0b0001, 0))
@@ -29,8 +41,8 @@ class ChangeDetectorTest {
     @Test fun flagsOnlyTheFirstComparisonAfterAGap() {
         detector.update(MemoryArea.OUTPUTS, bytes(0))
         detector.markGap()
-        assertTrue(detector.update(MemoryArea.OUTPUTS, bytes(1)).single().afterGap)
-        assertFalse(detector.update(MemoryArea.OUTPUTS, bytes(0)).single().afterGap)
+        assertEquals(Evidence.AFTER_GAP, detector.update(MemoryArea.OUTPUTS, bytes(1)).single().evidence)
+        assertEquals(Evidence.SEEN, detector.update(MemoryArea.OUTPUTS, bytes(0)).single().evidence)
     }
 }
 
@@ -86,6 +98,21 @@ class BackupArchiveTest {
 }
 
 class AwlProgramTest {
+    @Test fun pointsToInstructionsThatKeepHistory() {
+        val program = AwlProgram.parse("""
+            ORGANIZATION_BLOCK MAIN:OB1
+            BEGIN
+            Network 1
+            LD SM0.0
+            TODR VB1000
+            CTU C5, 100
+            CALL DAT0_WRITE, L0.0
+            CALL SBR_0
+            END_ORGANIZATION_BLOCK
+        """)
+        assertEquals(listOf("TODR", "CTU", "CALL"), program.historyHints().map { it.instruction.mnemonic })
+    }
+
     private val source = """
         ORGANIZATION_BLOCK MAIN:OB1
         TITLE=Pump control

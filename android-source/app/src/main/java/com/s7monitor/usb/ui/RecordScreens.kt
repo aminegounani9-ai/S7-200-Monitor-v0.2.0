@@ -16,11 +16,12 @@ import com.s7monitor.core.backup.BackupInfo
 import com.s7monitor.core.backup.BackupKind
 import com.s7monitor.core.export.CsvWriter
 import com.s7monitor.core.export.XlsxWriter
-import com.s7monitor.core.S7ErrorException
 import com.s7monitor.core.history.EventCategory
+import com.s7monitor.core.history.Evidence
 import com.s7monitor.core.history.PlcEvent
 import com.s7monitor.core.plc.MemoryArea
 import com.s7monitor.core.program.AwlProgram
+import com.s7monitor.core.s7.PlcBlock
 import com.s7monitor.core.toHex
 import com.s7monitor.usb.MainActivity
 import com.s7monitor.usb.data.BackupStore
@@ -49,8 +50,21 @@ private fun eventHeader(ui: Ui) = listOf(
 
 private fun eventRow(ui: Ui, event: PlcEvent) = listOf(
     formatTime(event.timestamp), event.plcName, categoryText(ui, event.category), event.address,
-    event.oldValue, event.newValue, event.detail
+    event.oldValue, event.newValue, detailText(ui, event.detail)
 )
+
+/** The history stores details in English; those the application wrote itself are translated here. */
+internal fun detailText(ui: Ui, detail: String): String = when (detail) {
+    Evidence.AFTER_GAP.detail -> ui.tr("Changé pendant une interruption, heure exacte inconnue", detail)
+    Evidence.WHILE_STOPPED.detail -> ui.tr("Changé hors surveillance, heure exacte inconnue", detail)
+    Evidence.FIRST_READ.detail -> ui.tr("État à la première lecture", detail)
+    "Monitoring started" -> ui.tr("Surveillance démarrée", detail)
+    "Monitoring stopped" -> ui.tr("Surveillance arrêtée", detail)
+    "Monitoring interrupted" -> ui.tr("Surveillance interrompue par Android", "Monitoring interrupted by Android")
+    "Connected" -> ui.tr("Connecté", detail)
+    "Reconnected" -> ui.tr("Reconnecté", detail)
+    else -> detail
+}
 
 internal fun historyPdf(activity: MainActivity, filter: EventFilter) {
     val ui = activity.ui
@@ -230,8 +244,8 @@ class BackupScreen(activity: MainActivity) : Screen(activity, ScreenId.BACKUP) {
             )))
             val limits = body.card(tr("Non disponible", "Not available"))
             limits.addView(muted(tr(
-                "Sauvegarde du programme, de la configuration et restauration : désactivées. Le chargement depuis la CPU doit d'abord être validé sur un automate hors production. Utilisez STEP 7-Micro/WIN pour ces opérations.",
-                "Program backup, configuration backup and restore are disabled. Upload from the CPU must first be validated on a PLC outside production. Use STEP 7-Micro/WIN for these operations."
+                "Sauvegarde complète et restauration : désactivées. La copie du programme compilé se fait dans l'écran Programme automate ; elle ne permet pas de restaurer un automate. Utilisez STEP 7-Micro/WIN pour ces opérations.",
+                "Full backup and restore are disabled. The compiled program can be copied from the Program explorer screen; that copy cannot restore a PLC. Use STEP 7-Micro/WIN for these operations."
             )))
             list = body.card(tr("Sauvegardes enregistrées", "Saved backups"))
         }
@@ -250,14 +264,8 @@ class BackupScreen(activity: MainActivity) : Screen(activity, ScreenId.BACKUP) {
         val info = info(BackupKind.PARTIAL_DATA_EXPORT, engine.state.cpuIdentification)
         engine.request({ client ->
             listOf(MemoryArea.VARIABLES, MemoryArea.MARKERS, MemoryArea.SPECIAL).associate { area ->
-                val data = ByteArrayOutputStream()
-                try {
-                    for (start in 0 until area.size step BLOCK) data.write(client.readRange(area, start, minOf(BLOCK, area.size - start)))
-                } catch (error: S7ErrorException) {
-                    // Smaller CPUs end earlier. Nothing read at all is a real failure.
-                    if (data.size() == 0) throw error
-                }
-                "${area.symbol}0-${area.symbol}${data.size() - 1}.bin" to data.toByteArray()
+                val data = client.readAvailable(area)
+                "${area.symbol}0-${area.symbol}${data.size - 1}.bin" to data
             }
         }) { result -> result.onSuccess { save(info, it) }.onFailure { status.text = layerText(it) } }
     }
@@ -289,6 +297,7 @@ class BackupScreen(activity: MainActivity) : Screen(activity, ScreenId.BACKUP) {
         }
         val kind = when (info.kind) {
             BackupKind.PARTIAL_DATA_EXPORT -> tr("Export partiel de données", "Partial data export")
+            BackupKind.PROGRAM_BLOCK_COPY -> tr("Copie du programme compilé", "Copy of the compiled program")
             BackupKind.IMPORTED_PROJECT_FILE -> tr("Fichier importé", "Imported file")
         }
         addView(ui.text(listOf(info.plcName, info.machine, info.unit).filter { it.isNotEmpty() }.joinToString(" / "), 15f, bold = true))
@@ -337,10 +346,6 @@ class BackupScreen(activity: MainActivity) : Screen(activity, ScreenId.BACKUP) {
     override fun update(state: EngineState) {
         export.isEnabled = state.plc == PlcStatus.ONLINE
     }
-
-    private companion object {
-        const val BLOCK = 128
-    }
 }
 
 /** Reads a chosen file, refusing anything too large to be a Micro/WIN project. */
@@ -367,6 +372,9 @@ class ProgramScreen(activity: MainActivity) : Screen(activity, ScreenId.PROGRAM)
     private val search = ui.input(tr("Adresse, par exemple Q0.1", "Address, for example Q0.1"))
     private val content: LinearLayout
     private var program: AwlProgram? = null
+    private val saved = java.io.File(activity.filesDir, "programs/${engine.state.profile.id}.awl")
+    private val copyBlock: Button = ui.button(tr("Copier le programme", "Copy the program")) { copyProgram() }
+    private val copyStatus = ui.muted("")
 
     init {
         with(ui) {
@@ -380,15 +388,84 @@ class ProgramScreen(activity: MainActivity) : Screen(activity, ScreenId.PROGRAM)
             card.buttons(
                 button(tr("Références croisées", "Cross references")) { showReferences() },
                 button(tr("Blocs et réseaux", "Blocks and networks")) { showBlocks() },
-                button(tr("Exporter les références", "Export references")) { exportReferences() }
+                button(tr("Exporter les références", "Export references")) { exportReferences() },
+                button(tr("Historique dans le programme", "History in the program")) { showHints() }
             )
             content = body.card()
             content.addView(muted(tr("Aucun fichier ouvert.", "No file opened.")))
-            body.card(tr("Lire le programme dans la CPU", "Reading the program from the CPU")).addView(muted(tr(
-                "Désactivé. Une CPU S7-200 non protégée peut renvoyer son programme compilé, mais cette lecture n'est pas validée avec cet adaptateur. Le code compilé ne contient ni commentaires ni noms de symboles : ils n'existent que dans le projet d'origine.",
-                "Disabled. An unprotected S7-200 CPU can return its compiled program, but this read is not validated with this adapter. Compiled code holds no comments and no symbol names: those exist only in the original project."
+            val copy = body.card(tr("Copier le programme de la CPU", "Copy the program from the CPU"))
+            copy.addView(muted(tr(
+                "Lecture seule, jamais essayée sur une CPU 226 avec cet adaptateur. La copie est du code compilé : l'application l'archive et détecte s'il a changé, mais ne sait pas le traduire en réseaux lisibles. Pour voir le programme : chargez-le depuis la CPU avec Micro/WIN, exportez-le en .awl et ouvrez-le ci-dessus. Si la CPU a un mot de passe, elle refuse et l'application ne le contourne pas.",
+                "Read only, never tried on a CPU 226 with this adapter. The copy is compiled code: the application archives it and detects whether it changed, but cannot turn it into readable networks. To see the program, upload it from the CPU with Micro/WIN, export it as .awl and open it above. If the CPU has a password it refuses, and the application does not bypass it."
             )))
+            copy.buttons(copyBlock)
+            copy.addView(copyStatus)
         }
+        // The last source opened for this PLC comes back by itself.
+        activity.background({ if (saved.exists()) saved.readText() else null }) { result ->
+            result.getOrNull()?.let { program = AwlProgram.parse(it); showBlocks() }
+        }
+    }
+
+    private fun copyProgram() = ui.confirm(
+        tr("Copier le programme ?", "Copy the program?"),
+        tr(
+            "L'application demande à la CPU une copie du bloc programme. Elle n'écrit rien et ne change pas le mode RUN/STOP. Ces requêtes viennent de libnodave, pas de Siemens, et n'ont jamais été essayées sur votre CPU.",
+            "The application asks the CPU for a copy of the program block. It writes nothing and does not change the RUN/STOP mode. These requests come from libnodave, not Siemens, and were never tried on your CPU."
+        ),
+        tr("Copier", "Copy"), tr("La machine est arrêtée et sécurisée.", "The machine is stopped and safe.")
+    ) {
+        copyStatus.text = tr("Lecture du programme...", "Reading the program...")
+        val state = engine.state
+        val info = BackupInfo(
+            BackupKind.PROGRAM_BLOCK_COPY, System.currentTimeMillis(), state.profile.name, state.profile.machine, state.profile.unit,
+            cpuIdentification = state.cpuIdentification, appVersion = activity.app.versionName
+        )
+        engine.request({ it.readBlock(PlcBlock.PROGRAM) }) { result ->
+            result.onSuccess { data -> archive(info, data) }.onFailure { copyStatus.text = layerText(it) }
+        }
+    }
+
+    private fun archive(info: BackupInfo, data: ByteArray) = activity.background({
+        val name = "${PlcBlock.PROGRAM.label}.bin"
+        val previous = activity.app.backups.list().mapNotNull { it.contents }
+            .firstOrNull { it.info.kind == BackupKind.PROGRAM_BLOCK_COPY && it.info.plcName == info.plcName }?.hashes?.get(name)
+        activity.app.backups.save(info, mapOf(name to data))
+        previous?.let { it == BackupArchive.sha256(data.inputStream()) }
+    }) { result ->
+        result.onSuccess { same ->
+            copyStatus.text = tr("${data.size} octets copiés dans Sauvegardes. ", "${data.size} bytes copied to Backups. ") + when (same) {
+                null -> ""
+                true -> tr("Identique à la copie précédente.", "Same as the previous copy.")
+                false -> tr("Différent de la copie précédente.", "Different from the previous copy.")
+            }
+        }.onFailure { copyStatus.text = it.message }
+    }
+
+    override fun update(state: EngineState) {
+        copyBlock.isEnabled = state.plc == PlcStatus.ONLINE
+    }
+
+    private fun showHints() {
+        val hints = loaded()?.historyHints() ?: return
+        show(listOf(ui.muted(tr(
+            "Instructions qui gardent une trace du passé. Les adresses indiquées peuvent être ajoutées dans Historique machine.",
+            "Instructions that keep a trace of the past. The addresses shown can be added in Machine history."
+        ))) + hints.map { hint ->
+            ui.column().apply {
+                setPadding(0, ui.dp(8), 0, 0)
+                addView(ui.text("${hint.instruction.mnemonic}  ${hint.instruction.operands.joinToString(", ")}", 14f, mono = true))
+                addView(ui.muted("${hint.block}, ${tr("réseau", "network")} ${hint.network}: ${hintText(hint.instruction.mnemonic)}"))
+            }
+        } + if (hints.isEmpty()) listOf(ui.text(tr("Aucune trouvée : ce programme ne semble pas garder d'historique.", "None found: this program does not seem to keep a history."))) else emptyList())
+    }
+
+    private fun hintText(mnemonic: String) = when (mnemonic) {
+        "TODR", "TODRX" -> tr("lit l'horloge du PLC", "reads the PLC clock")
+        "CTU", "CTD", "CTUD" -> tr("compteur", "counter")
+        "BITIM", "CITIM" -> tr("mesure une durée", "measures a duration")
+        "ATT" -> tr("ajoute une valeur à une table", "adds a value to a table")
+        else -> tr("écrit un journal dans la cartouche mémoire", "writes a data log to the memory cartridge")
     }
 
     private fun load(uri: Uri) = activity.background({
@@ -396,7 +473,7 @@ class ProgramScreen(activity: MainActivity) : Screen(activity, ScreenId.PROGRAM)
         // Micro/WIN exports use the Windows code page.
         val text = String(data, charset("windows-1252"))
         require(AwlProgram.isAwl(text)) { tr("$name n'est pas un export AWL de Micro/WIN", "$name is not a Micro/WIN AWL export") }
-        AwlProgram.parse(text)
+        AwlProgram.parse(text).also { saved.apply { parentFile!!.mkdirs() }.writeText(text) }
     }) { result ->
         result.onSuccess { program = it; showBlocks() }.onFailure { show(listOf(ui.text(it.message.orEmpty(), color = Palette.ORANGE))) }
     }

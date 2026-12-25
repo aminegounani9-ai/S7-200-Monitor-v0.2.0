@@ -13,6 +13,7 @@ import com.s7monitor.core.toHex
 import com.s7monitor.core.u16
 import com.s7monitor.core.u16Bytes
 import com.s7monitor.core.u8
+import java.io.ByteArrayOutputStream
 
 enum class CpuMode { RUN, STOP, UNKNOWN }
 
@@ -54,11 +55,51 @@ class S7Client(
         return result
     }
 
+    /** Reads an area from 0 up to the first address the PLC refuses: smaller CPUs end earlier. */
+    fun readAvailable(area: MemoryArea): ByteArray {
+        var data = ByteArray(0)
+        try {
+            while (data.size < area.size) data += readRange(area, data.size, minOf(BLOCK, area.size - data.size))
+        } catch (error: S7ErrorException) {
+            // Nothing read at all is a real failure.
+            if (data.isEmpty()) throw error
+        }
+        return data
+    }
+
     fun read(address: PlcAddress): PlcValue {
         val raw =
             if (address.type == DataType.ELEMENT) readItem(address.area, address.offset, null)
             else readRange(address.area, address.offset, address.type.bytes)
         return PlcValue(address, raw, clock())
+    }
+
+    /**
+     * Copies a compiled block out of the CPU. The PLC keeps its program and its mode. The requests
+     * are those of libnodave, not yet validated on a CPU 226 through this adapter.
+     */
+    fun readBlock(block: PlcBlock): ByteArray {
+        val opened = request(block.startRequest()).parameters
+        if (opened.size < 8 || opened[0].u8() != 0x1D) throw malformed("upload start", opened)
+        val session = opened[7].u8()
+        val result = ByteArrayOutputStream()
+        try {
+            do {
+                val answer = request(bytes(0x1E, 0, 0, 0, 0, 0, 0, session))
+                if (answer.parameters.size < 2 || answer.parameters[0].u8() != 0x1E) throw malformed("upload", answer.parameters)
+                val data = answer.data
+                // Length, two header bytes, then the content.
+                if (data.size < 5 || data.u16(0) != data.size - 4) throw malformed("upload length", data)
+                result.write(data, 4, data.size - 4)
+                if (result.size() > MAX_BLOCK) throw LinkException(LinkLayer.S7, "The block is larger than any S7-200 block")
+            } while (answer.parameters[1].u8() != 0)
+        } catch (error: Exception) {
+            // The CPU must not keep the session open. The first failure is the one to report.
+            try { request(bytes(0x1F, 0, 0, 0, 0, 0, 0, session)) } catch (ignored: LinkException) { error.addSuppressed(ignored) }
+            throw error
+        }
+        request(bytes(0x1F, 0, 0, 0, 0, 0, 0, session))
+        return result.toByteArray()
     }
 
     /** Text of the CPU identification area, for example the CPU type and firmware release. */
@@ -170,5 +211,7 @@ class S7Client(
         // An adapter frame carries 255 bytes at most, 8 of which address the connection.
         const val REQUESTED_PDU = 240
         const val MAX_READ = 200
+        const val BLOCK = 128
+        const val MAX_BLOCK = 256 * 1024
     }
 }

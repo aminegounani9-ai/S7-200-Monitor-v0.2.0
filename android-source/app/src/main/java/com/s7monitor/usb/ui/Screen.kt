@@ -18,6 +18,7 @@ enum class ScreenId(private val fr: String, private val en: String, val create: 
     ONLINE("Surveillance en ligne", "Online monitoring", ::OnlineScreen),
     IO("Entrées / Sorties", "Inputs / Outputs", ::IoScreen),
     DIAGNOSTICS("Diagnostic", "Diagnostics", ::DiagnosticsScreen),
+    MACHINE("Historique machine", "Machine history", ::MachineScreen),
     HISTORY("Historique", "Historical data", ::HistoryScreen),
     BACKUP("Sauvegardes", "Backup & restore", ::BackupScreen),
     PROGRAM("Programme automate", "Program explorer", ::ProgramScreen),

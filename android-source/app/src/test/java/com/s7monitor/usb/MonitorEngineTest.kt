@@ -5,11 +5,17 @@ import android.app.PendingIntent
 import com.s7monitor.core.LinkLayer
 import com.s7monitor.core.SimulatedAdapter
 import com.s7monitor.core.history.EventCategory
+import com.s7monitor.core.history.JournalLayout
+import com.s7monitor.core.history.OnPeriod
+import com.s7monitor.core.history.PlcEvent
+import com.s7monitor.core.history.onPeriods
 import com.s7monitor.core.plc.MemoryArea
+import com.s7monitor.core.plc.PlcAddress
 import com.s7monitor.core.s7.CpuMode
 import com.s7monitor.usb.data.AppSettings
 import com.s7monitor.usb.data.EventFilter
 import com.s7monitor.usb.data.MonitorDb
+import com.s7monitor.usb.data.PlcSource
 import com.s7monitor.usb.link.AdapterSource
 import com.s7monitor.usb.link.MonitorEngine
 import com.s7monitor.usb.link.PlcStatus
@@ -94,6 +100,44 @@ class MonitorEngineTest {
         waitFor("reconnection") { events(EventCategory.OUTPUT).isNotEmpty() }
         assertTrue(events(EventCategory.OUTPUT).single().detail.isNotEmpty())
         assertEquals(listOf("ONLINE", "LOST", "ONLINE"), events(EventCategory.CONNECTION).map { it.newValue })
+    }
+
+    @Test fun killedSessionIsClosedAndStaleStatesAreCorrected() {
+        db.add(listOf(
+            PlcEvent(1000, 1, "PLC", EventCategory.CONNECTION, newValue = "ONLINE"),
+            PlcEvent(2000, 1, "PLC", EventCategory.OUTPUT, "Q0.0", "0", "1")
+        ))
+        settings.setLastSeen(1, 9000)
+        settings.liveTestAuthorisedAt = 1
+        val next = MonitorEngine(context, db, settings, source)
+        assertEquals(9000L, events(EventCategory.MONITORING).single().timestamp)
+        assertEquals(0L, settings.lastSeen(1))
+        next.start()
+        try {
+            waitFor("corrected state") { events(EventCategory.OUTPUT).size == 2 }
+        } finally {
+            next.stop()
+        }
+        assertEquals("0", events(EventCategory.OUTPUT).last().newValue)
+        val period = db.stream(EventFilter()) { onPeriods(it, "Q0.0") }.single()
+        assertEquals(OnPeriod(2000, true, 9000, false), period)
+        waitFor("stop event") { events(EventCategory.MONITORING).last().detail == "Monitoring stopped" }
+    }
+
+    @Test fun importsWhatTheProgramStored() {
+        simulated.memory[MemoryArea.VARIABLES.code] = ByteArray(5120).also {
+            byteArrayOf(0x02, 0x12, 0x25, 0x14, 0x30, 0, 0, 4, 0, 7).copyInto(it, 1010)
+            it[203] = 42
+        }
+        db.addSource(PlcSource(plcId = 1, name = "Starts", journal = JournalLayout(1000, 10, 3, 8)))
+        db.addSource(PlcSource(plcId = 1, name = "Hours", address = PlcAddress.parse("VD200")))
+        val refused = db.addSource(PlcSource(plcId = 1, name = "Marker", address = PlcAddress.parse("MB0")))
+        settings.liveTestAuthorisedAt = 1
+        engine.start()
+        waitFor("records") { engine.state.sourcesReadAt > 0 }
+        assertEquals(listOf("" to "42", "2002-12-25 14:30:00" to "7"), db.records(1).map { it.plcTime to it.value })
+        assertEquals(setOf(refused), engine.state.sourceProblems.keys)
+        assertEquals(PlcStatus.ONLINE, engine.state.plc)
     }
 
     @Test fun answersScreenRequestsAndRefusals() {
