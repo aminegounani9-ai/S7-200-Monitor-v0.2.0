@@ -11,7 +11,7 @@ android {
         applicationId = "com.s7monitor.usb"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0-usb-diagnostic"
+        versionCode = 3
+        versionName = "0.2.1-usb-interface-test"
     }
 }
