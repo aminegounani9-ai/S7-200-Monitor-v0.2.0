@@ -111,6 +111,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 french = !french
                 buildScreen()
+                scanDevices()
             }
         }
         top.addView(language)
@@ -196,7 +197,7 @@ class MainActivity : Activity() {
             textSize = 12f
             setTextColor(0xFFD8E2EF.toInt())
             setPadding(dp(14), dp(14), dp(14), dp(14))
-            setBackgroundColor(0xFF172338.toInt())
+            background = rounded(0xFF111D30.toInt(), 0xFF26364F.toInt(), 14)
             typeface = Typeface.MONOSPACE
         }
         content.addView(reportView)
@@ -271,7 +272,7 @@ class MainActivity : Activity() {
     private fun tr(fr: String, en: String) = if (french) fr else en
 
     private fun setUsbState(connected: Boolean) {
-        usbStateView.text = if (connected) "USB détecté" else tr("Non connecté", "Not connected")
+        usbStateView.text = if (connected) tr("USB détecté", "USB detected") else tr("Non connecté", "Not connected")
         usbStateView.setTextColor(if (connected) 0xFF55D6A0.toInt() else 0xFFF4F7FB.toInt())
         plcStateView.text = tr("PPI non validé", "PPI not verified")
         plcStateView.setTextColor(0xFFF6C66B.toInt())
@@ -360,6 +361,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     transport = opened
                     ppiClient = client
+                    transportButton.isEnabled = false
                     transportStateView.text = tr("USB ouvert", "USB open")
                     transportStateView.setTextColor(0xFF55D6A0.toInt())
                     plcStateView.text = tr("PPI connecté · station 2", "PPI connected · station 2")
