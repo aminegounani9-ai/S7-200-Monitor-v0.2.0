@@ -217,7 +217,7 @@ class MainActivity : Activity() {
             reportView.text = lastReport
             return
         }
-        val siemens = devices.firstOrNull { it.vendorId == siemensVid }
+        val siemens = devices.firstOrNull { it.vendorId == siemensVid && it.productId == siemensPid }
         if (siemens == null) {
             setUsbState(false)
             lastReport = devices.joinToString("\n\n") { describeDevice(it, usbManager.hasPermission(it)) }
