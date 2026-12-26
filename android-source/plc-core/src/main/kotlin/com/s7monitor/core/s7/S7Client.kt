@@ -76,7 +76,7 @@ class S7Client(
 
     /**
      * Copies a compiled block out of the CPU. The PLC keeps its program and its mode. The requests
-     * are those of libnodave, not yet validated on a CPU 226 through this adapter.
+     * are those of libnodave. On the first CPU 226 tested, the CPU answered that OB1 does not exist.
      */
     fun readBlock(block: PlcBlock): ByteArray {
         val opened = request(block.startRequest()).parameters
@@ -100,6 +100,32 @@ class S7Client(
         }
         request(bytes(0x1F, 0, 0, 0, 0, 0, 0, session))
         return result.toByteArray()
+    }
+
+    /** Blocks the CPU says it holds, for example "08: 1 (1)" for OB1. Requests as in libnodave. */
+    fun listBlocks(): String {
+        val types = userData(PlcBlock.LIST_TYPES, PlcBlock.NO_DATA)
+        return types.toList().chunked(4).filter { it.size == 4 }.joinToString(", ") { entry ->
+            val raw = entry.toByteArray()
+            val type = String(raw, 0, 2, Charsets.ISO_8859_1)
+            val block = PlcBlock.entries.firstOrNull { it.type == type }
+            val numbers = if (block == null || raw.u16(2) == 0) "" else try {
+                userData(PlcBlock.LIST_OF_TYPE, block.listData()).toList().chunked(4).filter { it.size == 4 }
+                    .joinToString(" ", " (", ")") { it.toByteArray().u16(0).toString() }
+            } catch (error: S7ErrorException) {
+                " (${error.message})"
+            }
+            "$type: ${raw.u16(2)}$numbers"
+        }
+    }
+
+    /** One system information request. Returns the content after the 4 data-header bytes. */
+    private fun userData(parameters: ByteArray, data: ByteArray): ByteArray {
+        val answer = request(parameters, data, USER_DATA)
+        if (answer.parameters.size >= 12 && answer.parameters.u16(10) != 0) throw refusal(answer.parameters.u16(10))
+        if (answer.data.size < 4) throw malformed("system information", answer.data)
+        if (answer.data[0].u8() != 0xFF) throw refusal(answer.data[0].u8())
+        return answer.data.copyOfRange(4, answer.data.size)
     }
 
     /** Text of the CPU identification area, for example the CPU type and firmware release. */
@@ -198,6 +224,7 @@ class S7Client(
             0x05 -> "address out of range"
             0x06 -> "data type not supported"
             0x8104 -> "function not supported by this CPU"
+            0xD209 -> "the CPU does not have this block"
             0x8500 -> "wrong message size"
             0xD0A1, 0xD241 -> "blocked by the PLC protection level"
             else -> "refused by the PLC"

@@ -4,7 +4,7 @@
 
 | Phase | Content | Status |
 |---|---|---|
-| 1. Communication | Adapter protocol, S7 reads, read-only guard, reconnection, diagnostics | Written. **Needs the CPU.** |
+| 1. Communication | Adapter protocol, S7 reads, read-only guard, reconnection, diagnostics | Works on a real CPU 226 CN. |
 | 2. Monitoring | I/Q/M, watch list, CPU mode, foreground service | Written. Needs the CPU. |
 | 3. History | Changes, interruptions, on/off periods, history stored by the PLC program, filters, timeline, CSV, Excel, PDF | Written. Needs the CPU. |
 | 4. Backup | Partial data export, project file archive, SHA-256, ZIP, comparison | Written. Full backup and restore not started. |
@@ -14,8 +14,8 @@
 
 ## Next
 
-1. Run the guided test on the CPU 226 and study its report.
-2. Depending on the result: tune MPI mode, or capture PPI mode from Micro/WIN.
+1. See a real input or output change and compare it with the lights.
+2. Find why the program block is reported missing: read the block list on a CPU that runs a machine.
 3. Validate each memory area against Micro/WIN, then the timer and counter layout.
 4. Set up the machine history from the AWL export of the real program.
 5. Copy the program block, then compare it with the AWL of the same program to study its decoding.

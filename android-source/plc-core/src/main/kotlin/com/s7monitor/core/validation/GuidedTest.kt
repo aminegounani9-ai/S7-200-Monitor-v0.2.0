@@ -17,6 +17,7 @@ import com.s7monitor.core.s7.CpuMode
 import com.s7monitor.core.s7.PlcBlock
 import com.s7monitor.core.s7.S7Client
 import com.s7monitor.core.toHex
+import com.s7monitor.core.u16
 
 enum class TestItem {
     CONNECTION, IDENTIFICATION, CPU_MODE, INPUTS, OUTPUTS, MARKERS, SPECIAL, ANALOG, TIMERS, COUNTERS, CHANGES, VARIABLES, STORED_DATES, PROGRAM
@@ -94,7 +95,9 @@ class GuidedTest(
 
     private fun readAll(client: S7Client) {
         step(TestItem.IDENTIFICATION) { client.readIdentification().let { identification = it; it to it.isNotBlank() } }
-        step(TestItem.CPU_MODE) { client.readCpuMode().let { it.name to (it != CpuMode.UNKNOWN) } }
+        step(TestItem.CPU_MODE) {
+            explained({ scanEvidence(client) }) { client.readCpuMode().let { it.name to (it != CpuMode.UNKNOWN) } }
+        }
         for ((item, area) in listOf(TestItem.INPUTS to MemoryArea.INPUTS, TestItem.OUTPUTS to MemoryArea.OUTPUTS, TestItem.MARKERS to MemoryArea.MARKERS)) {
             step(item) { client.readRange(area, 0, 16).toHex() to true }
         }
@@ -114,8 +117,27 @@ class GuidedTest(
             }
         }
         if (copyProgram) step(TestItem.PROGRAM) {
-            client.readBlock(PlcBlock.PROGRAM).also { program = it }.let { "${it.size} bytes, ${it.copyOf(minOf(48, it.size)).toHex()}" to true }
+            explained({ "Blocks in the CPU: ${client.listBlocks().ifEmpty { "none" }}" }) {
+                client.readBlock(PlcBlock.PROGRAM).also { program = it }.let { "${it.size} bytes, ${it.copyOf(minOf(48, it.size)).toHex()}" to true }
+            }
         }
+    }
+
+    /** Adds to a refusal what the CPU can still tell about it. */
+    private fun <T> explained(more: () -> String, read: () -> T): T = try {
+        read()
+    } catch (error: S7ErrorException) {
+        val detail = try { more() } catch (second: S7ErrorException) { second.message.orEmpty() }
+        throw S7ErrorException(error.code, "${error.message}\n$detail")
+    }
+
+    /**
+     * SMB0 holds the clock and scan bits and the switch position, SMW22 the last scan time. Raw
+     * values, to compare a CPU in RUN with the same CPU in STOP. No mode is deduced from them.
+     */
+    private fun scanEvidence(client: S7Client): String {
+        val samples = List(8) { client.readRange(MemoryArea.SPECIAL, 0, 24) }
+        return "SMB0: ${samples.joinToString(" ") { it.copyOf(1).toHex() }}, SMW22: ${samples.joinToString(" ") { it.u16(22).toString() }}"
     }
 
     private fun elements(client: S7Client, vararg addresses: String) =

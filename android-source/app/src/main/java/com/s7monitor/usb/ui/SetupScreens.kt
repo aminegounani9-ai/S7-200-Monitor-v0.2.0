@@ -155,8 +155,8 @@ class SettingsScreen(activity: MainActivity) : Screen(activity, ScreenId.SETTING
             val about = body.card(tr("À propos", "About"))
             about.field("Version", activity.app.versionName)
             about.addView(muted(tr(
-                "Lecture seule : l'écriture, le forçage, RUN/STOP et le chargement de programme n'existent pas dans cette version. La communication avec un S7-200 réel n'est pas encore validée.",
-                "Read only: writing, forcing, RUN/STOP control and program download do not exist in this version. Communication with a real S7-200 is not validated yet."
+                "Lecture seule : l'écriture, le forçage, RUN/STOP et le chargement de programme n'existent pas dans cette version. L'application s'est connectée à une vraie CPU 226 CN. Les valeurs lues n'ont pas encore été comparées avec les voyants.",
+                "Read only: writing, forcing, RUN/STOP control and program download do not exist in this version. It has connected to a real CPU 226 CN. The values read have not been compared with the lights yet."
             )))
         }
     }

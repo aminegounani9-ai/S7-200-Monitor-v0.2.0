@@ -11,22 +11,28 @@ A successful build or a passing simulation is not proof of PLC communication.
 
 ## Status
 
-0.4.0-alpha7 passes 74 automated tests and lint with the official Android SDK 35. No PLC value has been read on real hardware yet.
+0.4.0-alpha8 passes 76 automated tests and lint with the official Android SDK 35.
 
-**First hardware result, 2026-12-26** (owner's phone, adapter and S7-200 CN). The adapter opened and answered the wake-up message, so USB transfer, framing and checksum work. It did not answer the bus configuration within 1 second, then answered later wake-ups with `89`, which the application did not know. Nothing reached the PLC. 
+**First successful connection, 2026-12-26, alpha7.** Galaxy A35, adapter version V00.85, bench "CPU 226 CN", firmware 02.01, Port 0, station 2, 9.6 kbit/s. 169 requests, 169 answers, no error, about 0.29 s per request.
 
-**Second and third results, 2026-12-26, alpha4 and alpha6** (Port 0, bench CPU): the adapter confirms the bus configuration (`89`) at 187.5 and 9.6 kbit/s but never answers it. The USB connection then dropped during the test, cause unknown. The owner says the adapter has worked with Micro/WIN on a PC. The mpi-s7 project shows that an S7-200 needs another configuration, and that frames and keep-alives must be confirmed. alpha7 does both. It has not been tried on the adapter yet.
+- The CPU identifies itself, and the special memory agrees with the S7-200 manual: the model code in SMB6 is that of a CPU 226, SM0.0 is on, both ports are idle and the scan time is 1 ms.
+- Inputs, outputs, markers and all 10240 bytes of V memory were read, all 0. Nothing was wired, so **no changing value has been seen yet**.
+- RUN/STOP: refused (`8104`). The S7-300 request does not exist on this CPU.
+- Program copy: refused (`D209`, block not found). Either this bench CPU has no user program, or its block has another name. alpha8 asks the CPU for its block list to tell.
+
+**Earlier failures the same day** (alpha3 to alpha6): the adapter confirmed the bus configuration but never answered it. The application used the S7-300 settings and did not confirm frames. Fixed in alpha7 with the settings published by mpi-s7.
 
 | Function | Unit | Simulation | USB hardware | Real PLC |
 |---|---|---|---|---|
 | Adapter detection and permission | - | - | Confirmed by the owner on 0.3.x | - |
 | USB interface opening (new code) | - | - | Passed 2026-12-26 | - |
-| Adapter wake-up | Passed | Passed | Answered 2026-12-26, `89` handled since alpha4 | - |
-| Adapter bus configuration | Passed | Passed | **Failed** 2026-12-26: no answer | - |
-| Connection to the CPU | - | Passed | - | To do |
-| Reading I, Q, M, V, SM | Passed | Passed | - | To do |
-| Reading AI, AQ, T, C | Passed | Passed | - | To do |
-| CPU RUN/STOP | - | Passed | - | To do, may be refused |
+| Adapter wake-up | Passed | Passed | Passed 2026-12-26 | - |
+| Adapter bus configuration | Passed | Passed | Passed 2026-12-26, 9.6 kbit/s | - |
+| Connection to the CPU | - | Passed | - | Passed 2026-12-26 |
+| Reading I, Q, M, V, SM | Passed | Passed | - | Answers received. Only SM held known values. Compare I and Q with the lights. |
+| Reading AI, T, C | Passed | Passed | - | Answers received, all 0. Layout of T and C unknown. |
+| Reading AQ | Passed | Passed | - | To do |
+| CPU RUN/STOP | - | Passed | - | Refused by the CPU 226 CN. Shown as "not provided". |
 | Change detection | Passed | - | - | To do |
 | Reconnection | - | Passed | To do | To do |
 | History database, upgrade from 0.3.x | Passed | - | - | - |
@@ -36,7 +42,7 @@ A successful build or a passing simulation is not proof of PLC communication.
 | AWL import, cross references | Passed on a written sample | - | - | To do with a real export |
 | On and off periods | Passed | Passed | - | To do |
 | History stored by the PLC program | Passed | Passed | - | To do with the real program |
-| Copy of the program block | Passed | Passed | - | To do, refused if a password is set |
+| Copy of the program block | Passed | Passed | - | Refused: block not found. Cause unknown. |
 | Decoding the program block, restore | Not implemented | | | |
 
 ## First hardware test

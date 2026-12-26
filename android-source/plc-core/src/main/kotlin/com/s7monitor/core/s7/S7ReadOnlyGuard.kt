@@ -6,7 +6,7 @@ import com.s7monitor.core.u8
 
 /**
  * Last check before a request leaves the phone. Only these requests can pass: setup
- * communication, read variable, read system status list, and the three steps that copy the
+ * communication, read variable, read system status list, list blocks, and the three steps that copy the
  * program or data block out of the CPU. Write, force, RUN/STOP, clock, password, block delete and
  * program download requests are refused whichever code built them.
  */
@@ -29,10 +29,15 @@ object S7ReadOnlyGuard {
         if (parameterLength == 0 || pdu.size != 10 + parameterLength + dataLength) return false
         return when (pdu[1].u8()) {
             0x01 -> dataLength == 0 && (pdu[10].u8() in listOf(SETUP, READ_VARIABLE) || isUpload(pdu.copyOfRange(10, pdu.size)))
-            0x07 -> pdu.copyOfRange(10, 10 + parameterLength).map { it.u8() } == READ_STATUS_LIST
+            0x07 -> isInformation(pdu.copyOfRange(10, 10 + parameterLength), pdu.copyOfRange(10 + parameterLength, pdu.size))
             else -> false
         }
     }
+
+    private fun isInformation(parameters: ByteArray, data: ByteArray): Boolean =
+        parameters.map { it.u8() } == READ_STATUS_LIST ||
+            parameters.contentEquals(PlcBlock.LIST_TYPES) && data.contentEquals(PlcBlock.NO_DATA) ||
+            parameters.contentEquals(PlcBlock.LIST_OF_TYPE) && PlcBlock.entries.any { data.contentEquals(it.listData()) }
 
     private fun isUpload(parameters: ByteArray): Boolean = when (parameters[0].u8()) {
         UPLOAD_START -> PlcBlock.entries.any { parameters.contentEquals(it.startRequest()) }

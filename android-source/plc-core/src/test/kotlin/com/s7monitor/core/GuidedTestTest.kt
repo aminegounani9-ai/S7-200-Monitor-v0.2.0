@@ -49,6 +49,21 @@ class GuidedTestTest {
         assertTrue(step.detail, step.detail.startsWith("I0.0 ("))
     }
 
+    /** As on the first real CPU 226: neither the mode nor the program block is given. */
+    @Test fun refusalsAreExplainedWithWhatTheCpuStillTells() {
+        adapter.modeByte = null
+        adapter.memory[MemoryArea.SPECIAL.code] = ByteArray(32).also { it[0] = 0xF1.toByte(); it[23] = 1 }
+        adapter.memory[MemoryArea.INPUTS.code] = ByteArray(16)
+        adapter.memory[MemoryArea.OUTPUTS.code] = ByteArray(16)
+        val result = run()
+        val mode = result.steps.single { it.item == TestItem.CPU_MODE }
+        assertEquals(TestOutcome.REFUSED, mode.outcome)
+        assertTrue(mode.detail, "0x8104" in mode.detail && "SMB0: F1 F1" in mode.detail && "SMW22: 1 1" in mode.detail)
+        val program = result.steps.single { it.item == TestItem.PROGRAM }
+        assertEquals(TestOutcome.REFUSED, program.outcome)
+        assertTrue(program.detail, program.detail.endsWith("Blocks in the CPU: 08: 1 (1), 0B: 1"))
+    }
+
     @Test fun withoutPlcEverySpeedIsTriedAndNothingElseIsClaimed() {
         adapter.plcPresent = false
         val result = run()

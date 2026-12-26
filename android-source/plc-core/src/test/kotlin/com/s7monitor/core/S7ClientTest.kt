@@ -168,4 +168,13 @@ class PlcAddressTest {
         assertEquals("65534 (-2)", value.decimal)
         assertEquals("11111111 11111110", value.binary)
     }
+
+    @Test fun listsBlocksButNotTheSystemBlock() {
+        fun list(type: String) = S7ReadOnlyGuard.isAllowed(
+            hexToBytes("32 07 00 00 00 01 00 08 00 06 00 01 12 04 11 43 02 00 FF 09 00 02") + type.toByteArray()
+        )
+        assertTrue(S7ReadOnlyGuard.isAllowed(hexToBytes("32 07 00 00 00 01 00 08 00 04 00 01 12 04 11 43 01 00 0A 00 00 00")))
+        assertTrue(list("08"))
+        assertFalse(list("0B"))
+    }
 }

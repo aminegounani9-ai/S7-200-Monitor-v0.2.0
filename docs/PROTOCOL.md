@@ -14,10 +14,10 @@
 | Subject | Source | Confidence |
 |---|---|---|
 | Adapter frames and messages | [mpi-s7](https://github.com/st-one-io/mpi-s7), written for this USB adapter (0908:0004), and [libnodave](https://github.com/netdata-be/libnodave) ("MPI3" functions) | Two published open source projects that agree on the frames. Not Siemens documentation. |
-| Bus settings for an S7-200 (PPI) | mpi-s7: `src/mpi-adapter/mpiAdapter.js`, `plcType: 's7-200'` | One published source. **Not validated here yet.** |
+| Bus settings for an S7-200 (PPI) | mpi-s7: `src/mpi-adapter/mpiAdapter.js`, `plcType: 's7-200'` | One published source. **Confirmed on 2026-12-26** with a CPU 226 CN and adapter V00.85: `C9` gives `E=031A`, then `C0` is accepted. |
 | S7 read requests to an S7-200 | libnodave `testPPI.c`, and published PPI captures | Good. The request for VB100 is compared byte for byte in the tests. |
 | PPI support of the adapter | [Siemens manual](https://support.industry.siemens.com/cs/attachments/16983464/PC_Adapter_USB_e.pdf) | Firmware V1.1 or later. The host commands are not described. |
-| CPU mode (status list 0x0424) | S7-300/400 | Unknown on an S7-200. Shown as "not provided" if refused. |
+| CPU mode (status list 0x0424) | S7-300/400 | Refused by the CPU 226 CN (`8104`). Shown as "not provided". |
 | Timer and counter layout | None | Shown as raw bytes |
 
 ## Adapter frame
@@ -46,7 +46,7 @@ The protocol facts come from these projects. No code was copied from them.
 
 ## Read-only protection
 
-`S7ReadOnlyGuard` checks each S7 request just before it is sent. It lets through setup (`F0`), read variable (`04`), read status list, and the upload steps below for two blocks. Everything else is refused, including write, force, RUN, STOP, clock, block delete and program download. The code contains no builder for those requests.
+`S7ReadOnlyGuard` checks each S7 request just before it is sent. It lets through setup (`F0`), read variable (`04`), read status list, list blocks (types, then the numbers of `08` or `0A` only), and the upload steps below for two blocks. Everything else is refused, including write, force, RUN, STOP, clock, block delete and program download. The code contains no builder for those requests.
 
 The adapter still takes part in the bus as a station, so it can disturb another master even though it writes nothing.
 
@@ -58,7 +58,7 @@ Three S7 services copy a block out of the CPU: start `1D`, next part `1E`, end `
 |---|---|
 | Requests and answer layout | libnodave: `initUpload`, `doUpload`, `endUpload`, used by its S7-200 test `testPPI.c` |
 | Same requests and block names, reported on CPU 214 and 222 | [open-ppi-bridge](https://github.com/humbertogamez23/open-ppi-bridge). It keeps one header byte as data; libnodave's layout is used here. |
-| Through this adapter, on a CPU 226 | **Unproven** |
+| Through this adapter, on a CPU 226 CN | The request is understood. The first CPU answered `D209`, block not found. |
 
 The guard accepts only these exact names. The system block `_0B00000A` is refused because it holds the password settings. The end request is always sent, even after an error. A CPU protected by a password refuses, and nothing here works around that.
 

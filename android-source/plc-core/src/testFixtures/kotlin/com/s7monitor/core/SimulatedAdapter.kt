@@ -118,6 +118,10 @@ class SimulatedAdapter(private val packetSize: Int = 64) : UsbBulkPort {
         fun reply(type: Int, parameters: ByteArray, data: ByteArray, error: Int = 0) =
             bytes(0x32, type, 0, 0) + reference + u16Bytes(parameters.size) + u16Bytes(data.size) +
                 (if (type == 7) ByteArray(0) else u16Bytes(error)) + parameters + data
+        if (request[1].u8() == 0x07 && request[15].u8() == 0x43) {
+            val list = if (request[16].u8() == 1) "08".toByteArray() + bytes(0, 1) + "0B".toByteArray() + bytes(0, 1) else bytes(0, 1, 0x22, 0)
+            return reply(7, bytes(0, 1, 0x12, 8, 0x12, 0x83, request[16].u8(), 0, 0, 0, 0, 0), bytes(0xFF, 9, 0, list.size) + list)
+        }
         if (request[1].u8() == 0x07) {
             val mode = modeByte ?: return reply(7, bytes(0, 1, 0x12, 8, 0x12, 0x84, 1, 0, 0, 0, 0x81, 0x04), bytes(0x0A, 0, 0, 0))
             val list = bytes(0x04, 0x24, 0, 0, 0, 20, 0, 1) + bytes(0x43, 0x02, 0xFF, mode) + ByteArray(16)

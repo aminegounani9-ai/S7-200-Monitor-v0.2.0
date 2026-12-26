@@ -395,8 +395,8 @@ class ProgramScreen(activity: MainActivity) : Screen(activity, ScreenId.PROGRAM)
             content.addView(muted(tr("Aucun fichier ouvert.", "No file opened.")))
             val copy = body.card(tr("Copier le programme de la CPU", "Copy the program from the CPU"))
             copy.addView(muted(tr(
-                "Lecture seule, jamais essayée sur une CPU 226 avec cet adaptateur. La copie est du code compilé : l'application l'archive et détecte s'il a changé, mais ne sait pas le traduire en réseaux lisibles. Pour voir le programme : chargez-le depuis la CPU avec Micro/WIN, exportez-le en .awl et ouvrez-le ci-dessus. Si la CPU a un mot de passe, elle refuse et l'application ne le contourne pas.",
-                "Read only, never tried on a CPU 226 with this adapter. The copy is compiled code: the application archives it and detects whether it changed, but cannot turn it into readable networks. To see the program, upload it from the CPU with Micro/WIN, export it as .awl and open it above. If the CPU has a password it refuses, and the application does not bypass it."
+                "Lecture seule, pas encore réussie : la première CPU 226 essayée a répondu que ce bloc n'existe pas. La copie est du code compilé : l'application l'archive et détecte s'il a changé, mais ne sait pas le traduire en réseaux lisibles. Pour voir le programme : chargez-le depuis la CPU avec Micro/WIN, exportez-le en .awl et ouvrez-le ci-dessus. Si la CPU a un mot de passe, elle refuse et l'application ne le contourne pas.",
+                "Read only, not successful yet: the first CPU 226 tested answered that this block does not exist. The copy is compiled code: the application archives it and detects whether it changed, but cannot turn it into readable networks. To see the program, upload it from the CPU with Micro/WIN, export it as .awl and open it above. If the CPU has a password it refuses, and the application does not bypass it."
             )))
             copy.buttons(copyBlock)
             copy.addView(copyStatus)
