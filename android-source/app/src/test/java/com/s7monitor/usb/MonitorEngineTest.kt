@@ -159,6 +159,18 @@ class MonitorEngineTest {
         assertThrows(IllegalStateException::class.java) { engine.guidedTest(false) {} }
     }
 
+    @Test fun guidedTestCanFollowMonitoringThatNeverConnected() {
+        settings.liveTestAuthorisedAt = 1
+        simulated.plcPresent = false
+        engine.start()
+        waitFor("retrying") { engine.state.plc == PlcStatus.RETRYING }
+        engine.stop()
+        var result: TestResult? = null
+        engine.guidedTest(false) { result = it.getOrThrow() }
+        waitFor("test") { result != null }
+        assertEquals(TestItem.entries.size, result!!.steps.size)
+    }
+
     @Test fun answersScreenRequestsAndRefusals() {
         settings.liveTestAuthorisedAt = 1
         engine.start()

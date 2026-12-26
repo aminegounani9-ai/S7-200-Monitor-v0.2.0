@@ -69,15 +69,20 @@ class TestScreen(activity: MainActivity) : Screen(activity, ScreenId.TEST) {
     private fun toggle() {
         if (engine.testing) {
             engine.cancelTest()
+        } else if (engine.state.usb == UsbStatus.NO_PERMISSION) {
+            engine.requestPermission()
         } else if (settings.liveTestAuthorisedAt == 0L) authorise { run() } else ui.confirm(
             tr("Lancer le test ?", "Start the test?"),
-            tr("L'application va se connecter à l'automate et le lire. Aucune écriture.", "The application will connect to the PLC and read it. Nothing is written."),
+            tr("L'application va se connecter à l'automate et le lire. Aucune écriture.", "The application will connect to the PLC and read it. Nothing is written.") +
+                if (engine.running) tr("\n\nLa surveillance en cours sera arrêtée.", "\n\nThe current monitoring will be stopped.") else "",
             tr("Lancer", "Start"), tr("La machine est arrêtée et sécurisée.", "The machine is stopped and safe.")
         ) { run() }
     }
 
     private fun run() {
         notes = ""
+        // Monitoring keeps retrying after a failure, which is exactly when the test is needed.
+        engine.stop()
         keepScreenOn(true)
         engine.guidedTest(program.isChecked, ::done)
         update(engine.state)
@@ -150,8 +155,12 @@ class TestScreen(activity: MainActivity) : Screen(activity, ScreenId.TEST) {
 
     override fun update(state: EngineState) {
         val steps = engine.testSteps
-        start.text = if (engine.testing) tr("Arrêter le test", "Stop the test") else tr("Lancer le test", "Start the test")
-        start.isEnabled = engine.testing || !engine.running && state.usb == UsbStatus.READY
+        start.text = when {
+            engine.testing -> tr("Arrêter le test", "Stop the test")
+            state.usb == UsbStatus.NO_PERMISSION -> tr("Autoriser l'USB", "Allow USB")
+            else -> tr("Lancer le test", "Start the test")
+        }
+        start.isEnabled = engine.testing || state.usb != UsbStatus.ABSENT
         program.isEnabled = !engine.testing
         report.isEnabled = !engine.testing && steps.isNotEmpty()
         TestItem.entries.forEach { item ->
@@ -174,9 +183,9 @@ class TestScreen(activity: MainActivity) : Screen(activity, ScreenId.TEST) {
                 "Test terminé. Comparez les valeurs avec les voyants de la CPU, puis enregistrez le rapport.",
                 "Test finished. Compare the values with the CPU lights, then save the report."
             )
-            engine.running -> tr("Déconnectez d'abord l'automate dans le tableau de bord.", "Disconnect the PLC on the dashboard first.")
-            state.usb != UsbStatus.READY -> tr("Branchez l'adaptateur et autorisez l'USB.", "Plug in the adapter and allow USB.")
-            else -> tr("Prêt.", "Ready.")
+            state.usb == UsbStatus.ABSENT -> tr("Adaptateur non détecté. Branchez-le au téléphone.", "Adapter not detected. Plug it into the phone.")
+            state.usb == UsbStatus.NO_PERMISSION -> tr("Appuyez sur « Autoriser l'USB ».", "Press \"Allow USB\".")
+            else -> tr("Prêt. Le test marche même si l'automate n'est pas connecté.", "Ready. The test works even when the PLC is not connected.")
         } + notes
     }
 }
