@@ -21,6 +21,13 @@ A successful build or a passing simulation is not proof of PLC communication.
 - Program copy: refused (`D209`, block not found). **Explained by alpha8 the same day** (179 requests, 179 answers): the CPU lists 0 OB, 1 DB and 2 system blocks. This bench CPU holds no user program, so there is nothing to copy. To test on a CPU that runs a machine.
 - SMB0 in RUN: bit 7 stays at 1, bits 5 and 6 change, SMW22 is 1. The same samples in STOP are needed before a mode can be deduced.
 
+**First test on a wired machine, 2026-12-26, alpha8** (machine stopped, CPU 226 CN, firmware 02.01, 9.6 kbit/s): 201 requests, 201 answers, no error.
+
+- Inputs, outputs and markers return values other than 0. They have not been compared with the lights yet.
+- The program block was copied: 5044 bytes, exactly the length written in the block's own header. Not yet compared with a Micro/WIN upload.
+- No input or output changed during the 20 seconds, so change detection is still not proven on hardware.
+- No date is stored in V memory by this program.
+
 **Earlier failures the same day** (alpha3 to alpha6): the adapter confirmed the bus configuration but never answered it. The application used the S7-300 settings and did not confirm frames. Fixed in alpha7 with the settings published by mpi-s7.
 
 | Function | Unit | Simulation | USB hardware | Real PLC |
@@ -30,7 +37,7 @@ A successful build or a passing simulation is not proof of PLC communication.
 | Adapter wake-up | Passed | Passed | Passed 2026-12-26 | - |
 | Adapter bus configuration | Passed | Passed | Passed 2026-12-26, 9.6 kbit/s | - |
 | Connection to the CPU | - | Passed | - | Passed 2026-12-26 |
-| Reading I, Q, M, V, SM | Passed | Passed | - | Answers received. Only SM held known values. Compare I and Q with the lights. |
+| Reading I, Q, M, V, SM | Passed | Passed | - | Real values received on a machine. To compare with the lights. |
 | Reading AI, T, C | Passed | Passed | - | Answers received, all 0. Layout of T and C unknown. |
 | Reading AQ | Passed | Passed | - | To do |
 | CPU RUN/STOP | - | Passed | - | Refused by the CPU 226 CN. Shown as "not provided". |
@@ -43,7 +50,7 @@ A successful build or a passing simulation is not proof of PLC communication.
 | AWL import, cross references | Passed on a written sample | - | - | To do with a real export |
 | On and off periods | Passed | Passed | - | To do |
 | History stored by the PLC program | Passed | Passed | - | To do with the real program |
-| Copy of the program block | Passed | Passed | - | The block list works. The bench CPU has no program to copy. To do on a programmed CPU. |
+| Copy of the program block | Passed | Passed | - | Copied on a machine, length matches the block header. To compare with Micro/WIN. |
 | Decoding the program block, restore | Not implemented | | | |
 
 ## First hardware test

@@ -15,7 +15,7 @@
 ## Next
 
 1. See a real input or output change and compare it with the lights.
-2. Copy the program block from a CPU that runs a machine. The bench CPU is empty.
+2. Find the signal that means "running" on the first machine, from the changes recorded during one start and stop.
 3. Validate each memory area against Micro/WIN, then the timer and counter layout.
 4. Set up the machine history from the AWL export of the real program.
 5. Copy the program block, then compare it with the AWL of the same program to study its decoding.
