@@ -83,11 +83,50 @@ class PcAdapterSession(
         adapterReady = true
     }
 
+    /**
+     * For an adapter that wakes up but does not answer its configuration. Asks its version, then
+     * configures it once more with a long wait. Both messages are for the adapter itself: the bus is
+     * not started and the PLC is not addressed. Returns what came back, with the delay of each piece.
+     */
+    fun diagnoseAdapter(waitMs: Int = 15_000): String =
+        listOf("Version request" to bytes(0x01, 0x0D, 0x02), "Configuration, long wait" to configuration())
+            .joinToString("\n") { (name, message) ->
+                val result = try {
+                    resetAdapter()
+                    synchroniseSequence(asLibnodave = false)
+                    sendData(message)
+                    listen(if (name.startsWith("Version")) minOf(waitMs, 3000) else waitMs)
+                } catch (error: LinkException) {
+                    error.message.orEmpty()
+                }
+                "$name: $result"
+            }
+
+    private fun listen(waitMs: Int): String {
+        val start = System.nanoTime()
+        val deadline = deadline(waitMs)
+        val lines = mutableListOf<String>()
+        while (true) {
+            val frame = receive(deadline)
+            val elapsed = (System.nanoTime() - start) / 1_000_000
+            when (frame) {
+                null -> return (lines.ifEmpty { listOf("nothing") } + "no answer in $waitMs ms").joinToString(", ")
+                is AdapterFrame.Short -> if (lines.size < MAX_LISTED) lines += "+$elapsed ms %02X".format(frame.control)
+                is AdapterFrame.Data -> {
+                    val text = String(frame.payload.map { if (it in 0x20..0x7E) it else '.'.code.toByte() }.toByteArray(), Charsets.US_ASCII)
+                    return (lines + "+$elapsed ms ANSWER ${frame.payload.toHex()} \"$text\"").joinToString(", ")
+                }
+            }
+        }
+    }
+
+    private fun configuration() = bytes(
+        0x01, 0x03, 0x02, 0x17, 0x00, 0x9F, 0x01, 0x3C, 0x00, 0x90, 0x01, 0x14, 0x00,
+        0x00, 0x05, config.speed.code, config.localStation, 0x1F, 0x05, 0x01, 0x01, 0x03, 0x80
+    )
+
     private fun configure(): ByteArray {
-        val message = bytes(
-            0x01, 0x03, 0x02, 0x17, 0x00, 0x9F, 0x01, 0x3C, 0x00, 0x90, 0x01, 0x14, 0x00,
-            0x00, 0x05, config.speed.code, config.localStation, 0x1F, 0x05, 0x01, 0x01, 0x03, 0x80
-        )
+        val message = configuration()
         var attempt = 1
         while (true) {
             if (attempt == 2) resetAdapter()
@@ -265,6 +304,7 @@ class PcAdapterSession(
         const val MAX_SYNC_ATTEMPTS = 5
         const val CONFIGURATION_ATTEMPTS = 3
         const val MAX_HEARD = 64
+        const val MAX_LISTED = 30
         const val MAX_FRAMES_PER_REPLY = 5
     }
 }

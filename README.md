@@ -2,7 +2,7 @@
 
 Read-only Android monitoring application for a Siemens S7-200 CPU 226, connected through the SIMATIC PC Adapter USB `6ES7 972-0CB20-0XA0` and USB OTG. It works offline.
 
-**Version 0.4.0-alpha4. Communication with a real S7-200 is not validated yet.** Test it only with the machine stopped and made safe. See [the validation status](docs/VALIDATION.md).
+**Version 0.4.0-alpha5. Communication with a real S7-200 is not validated yet.** Test it only with the machine stopped and made safe. See [the validation status](docs/VALIDATION.md).
 
 ## What it does
 

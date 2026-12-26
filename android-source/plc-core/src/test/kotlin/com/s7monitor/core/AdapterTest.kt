@@ -102,6 +102,16 @@ class PcAdapterSessionTest {
         assertTrue(error.message!!, error.message!!.endsWith("Received: " + AdapterFrameCodec.encodeShort(0x89).toHex()))
     }
 
+    @Test fun adapterCheckReportsAnswersAndSilence() {
+        adapter.unansweredConfigurations = 1
+        val lines = session().diagnoseAdapter(waitMs = 60).lines()
+        assertTrue(lines[0], lines[0].startsWith("Version request: ") && "ANSWER 01 0D 20" in lines[0])
+        assertTrue(lines[1], lines[1].endsWith("no answer in 60 ms"))
+        // Only messages for the adapter itself: nothing starts the bus or addresses the PLC.
+        val sent = adapter.received.filter { it.size > 5 }.map { it[4].u8() to it[5].u8() }
+        assertEquals(listOf(0x01 to 0x0D, 0x01 to 0x03), sent)
+    }
+
     @Test fun unknownWakeAnswerIsResetFirst() {
         adapter.wakeAnswer = 0x55
         session().openAdapter()

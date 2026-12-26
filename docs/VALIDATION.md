@@ -11,9 +11,11 @@ A successful build or a passing simulation is not proof of PLC communication.
 
 ## Status
 
-0.4.0-alpha4 passes 73 automated tests and lint with the official Android SDK 35. No PLC value has been read on real hardware yet.
+0.4.0-alpha5 passes 74 automated tests and lint with the official Android SDK 35. No PLC value has been read on real hardware yet.
 
-**First hardware result, 2026-12-26** (owner's phone, adapter and S7-200 CN). The adapter opened and answered the wake-up message, so USB transfer, framing and checksum work. It did not answer the bus configuration within 1 second, then answered later wake-ups with `89`, which the application did not know. Nothing reached the PLC. alpha4 handles `89`, waits longer, repeats the configuration and reports the bytes received. It has not been tried on the adapter yet. The adapter may be a compatible copy: the photos do not settle it.
+**First hardware result, 2026-12-26** (owner's phone, adapter and S7-200 CN). The adapter opened and answered the wake-up message, so USB transfer, framing and checksum work. It did not answer the bus configuration within 1 second, then answered later wake-ups with `89`, which the application did not know. Nothing reached the PLC. alpha4 handles `89`, waits longer, repeats the configuration and reports the bytes received.
+
+**Second result, 2026-12-26, alpha4**: `CE`, then `89` three times in 3 seconds, all with valid checksums, and still no answer to the configuration. The adapter receives the message and confirms it, then does not carry it out. Possible causes, none proven: no 24 V or firmware on its bus side, a compatible copy with a different configuration message, or an answer slower than 3 seconds. alpha5 adds an adapter check to the guided test to tell these apart: a version request and a 15 second wait. The test used Port 0, and the owner says this adapter has worked with Micro/WIN on a PC, which makes a dead bus side less likely. The adapter may be a compatible copy: the photos do not settle it.
 
 | Function | Unit | Simulation | USB hardware | Real PLC |
 |---|---|---|---|---|
