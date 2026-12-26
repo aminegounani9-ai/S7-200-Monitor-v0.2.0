@@ -59,7 +59,7 @@ class PpiFrameTest {
 class PcAdapterSessionTest {
     private val monitor = LinkMonitor()
     private val adapter = SimulatedAdapter()
-    private fun session(config: BusConfig = BusConfig()) = PcAdapterSession(adapter, config, monitor, timeoutMs = 60)
+    private fun session(config: BusConfig = BusConfig()) = PcAdapterSession(adapter, config, monitor, timeoutMs = 60, adapterTimeoutMs = 60)
 
     @Test fun sendsPublishedConfiguration() {
         session(BusConfig(BusSpeed.KBPS_19_2, 2, 1)).openAdapter()
@@ -73,6 +73,37 @@ class PcAdapterSessionTest {
 
     @Test fun resetsBusyAdapter() {
         adapter.wakeAnswer = 0xF8
+        session().openAdapter()
+        assertEquals("7E CA 2E 99 7E", adapter.received[1].toHex())
+    }
+
+    @Test fun continuesFromTheNumberTheAdapterExpects() {
+        for (expected in 0..7) {
+            adapter.received.clear()
+            adapter.wakeAnswer = 0x88 or expected
+            session().openAdapter()
+            assertEquals(expected * 0x11, adapter.received[1][1].u8())
+        }
+    }
+
+    /** Sequence seen on the owner's adapter on 2026-12-26: no answer to the configuration, then 89. */
+    @Test fun recoversFromAnUnansweredConfiguration() {
+        for (lost in 1..2) {
+            adapter.wakeAnswer = 0xCE
+            adapter.unansweredConfigurations = lost
+            session().apply { openAdapter(); connectPlc(); close() }
+        }
+    }
+
+    @Test fun adapterFaultShowsWhatWasReceived() {
+        adapter.unansweredConfigurations = 99
+        val error = assertThrows(LinkTimeoutException::class.java) { session().openAdapter() }
+        assertEquals(LinkLayer.ADAPTER, error.layer)
+        assertTrue(error.message!!, error.message!!.endsWith("Received: " + AdapterFrameCodec.encodeShort(0x89).toHex()))
+    }
+
+    @Test fun unknownWakeAnswerIsResetFirst() {
+        adapter.wakeAnswer = 0x55
         session().openAdapter()
         assertEquals("7E CA 2E 99 7E", adapter.received[1].toHex())
     }

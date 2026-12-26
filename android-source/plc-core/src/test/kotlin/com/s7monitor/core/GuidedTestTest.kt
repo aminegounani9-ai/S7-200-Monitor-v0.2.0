@@ -59,11 +59,12 @@ class GuidedTestTest {
         assertTrue(result.steps.drop(1).all { it.outcome == TestOutcome.SKIPPED })
     }
 
-    @Test fun silentAdapterStopsAtTheFirstSpeed() {
+    @Test fun silentAdapterIsReportedForEverySpeed() {
         adapter.silent = true
         val detail = run().steps.first().detail
-        assertEquals(1, detail.lines().size)
-        assertTrue(detail, "ADAPTER" in detail)
+        // The speed is part of the adapter configuration, so an adapter fault does not end the search.
+        assertEquals(3, detail.lines().size)
+        assertTrue(detail, detail.lines().all { "ADAPTER" in it })
     }
 
     @Test fun lostLinkIsReportedOnTheStepThatBroke() {

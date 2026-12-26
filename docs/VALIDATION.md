@@ -11,13 +11,16 @@ A successful build or a passing simulation is not proof of PLC communication.
 
 ## Status
 
-0.4.0-alpha3 passes 69 automated tests and lint with the official Android SDK 35. The APK has not been confirmed on a phone or with a PLC yet.
+0.4.0-alpha4 passes 73 automated tests and lint with the official Android SDK 35. No PLC value has been read on real hardware yet.
+
+**First hardware result, 2026-12-26** (owner's phone, adapter and S7-200 CN). The adapter opened and answered the wake-up message, so USB transfer, framing and checksum work. It did not answer the bus configuration within 1 second, then answered later wake-ups with `89`, which the application did not know. Nothing reached the PLC. alpha4 handles `89`, waits longer, repeats the configuration and reports the bytes received. It has not been tried on the adapter yet. The adapter may be a compatible copy: the photos do not settle it.
 
 | Function | Unit | Simulation | USB hardware | Real PLC |
 |---|---|---|---|---|
 | Adapter detection and permission | - | - | Confirmed by the owner on 0.3.x | - |
-| USB interface opening (new code) | - | - | To do | - |
-| Adapter wake-up and configuration | Passed | Passed | To do | - |
+| USB interface opening (new code) | - | - | Passed 2026-12-26 | - |
+| Adapter wake-up | Passed | Passed | Answered 2026-12-26, `89` handled since alpha4 | - |
+| Adapter bus configuration | Passed | Passed | **Failed** 2026-12-26: no answer | - |
 | Connection to the CPU | - | Passed | - | To do |
 | Reading I, Q, M, V, SM | Passed | Passed | - | To do |
 | Reading AI, AQ, T, C | Passed | Passed | - | To do |

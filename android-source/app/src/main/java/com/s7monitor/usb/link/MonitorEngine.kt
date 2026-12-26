@@ -262,6 +262,7 @@ class MonitorEngine(
         var lastMode = CpuMode.UNKNOWN
         var attempt = 0
         var everOnline = false
+        val reported = mutableSetOf<String>()
         var seenAt = 0L
         var sourcesAt = 0L
         record(run, EventCategory.MONITORING, detail = "Monitoring started")
@@ -277,6 +278,7 @@ class MonitorEngine(
                         val identification = optional { client.readIdentification() }.orEmpty()
                         online = true
                         attempt = 0
+                        reported.clear()
                         record(run, EventCategory.CONNECTION, newValue = "ONLINE", detail = if (everOnline) "Reconnected" else "Connected")
                         everOnline = true
                         publish(run) {
@@ -331,8 +333,9 @@ class MonitorEngine(
                 if (online) {
                     detector.markGap()
                     record(run, EventCategory.CONNECTION, oldValue = "ONLINE", newValue = "LOST", detail = "${problem.layer}: ${problem.message}")
-                } else if (attempt == 0) {
-                    // One line per outage: repeated retries would bury the real history.
+                } else if (reported.size < MAX_ERRORS_PER_OUTAGE && reported.add("${problem.layer}: ${problem.message}")) {
+                    // Each different error once per outage: repeated retries would bury the real history,
+                    // but a later error can explain the first one.
                     record(run, EventCategory.COMMUNICATION_ERROR, detail = "${problem.layer}: ${problem.message}")
                 }
                 publish(run) {
@@ -427,6 +430,7 @@ class MonitorEngine(
         }
 
         private const val PERMISSION_ACTION = "com.s7monitor.usb.USB_PERMISSION"
+        private const val MAX_ERRORS_PER_OUTAGE = 5
         private const val SEEN_INTERVAL_MS = 10_000L
         private const val SOURCES_INTERVAL_MS = 60_000L
         private val RETRY_SECONDS = intArrayOf(2, 5, 10, 30)

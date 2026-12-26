@@ -13,7 +13,11 @@ import com.s7monitor.core.adapter.UsbBulkPort
 class SimulatedAdapter(private val packetSize: Int = 64) : UsbBulkPort {
     val memory = mutableMapOf<Int, ByteArray>()
     val received = mutableListOf<ByteArray>()
+    /** CE, F8, or 88 to 8F as the real adapter does once it has accepted setup messages. */
     var wakeAnswer = 0xCE
+    /** Number of configuration messages accepted but left without an answer, as seen on the real adapter. */
+    var unansweredConfigurations = 0
+    private var expected = 0
     var plcPresent = true
     @Volatile var silent = false
     var corruptNext = false
@@ -44,12 +48,27 @@ class SimulatedAdapter(private val packetSize: Int = 64) : UsbBulkPort {
     private fun handle(frame: AdapterFrame) {
         if (silent) return
         if (frame is AdapterFrame.Short) {
-            if (frame.control == 0xFC) queue(AdapterFrameCodec.encodeShort(wakeAnswer))
+            if (frame.control == 0xFC) {
+                expected = if (wakeAnswer in 0x88..0x8F) wakeAnswer and 7 else 0
+                queue(AdapterFrameCodec.encodeShort(wakeAnswer))
+            }
             if (frame.control == 0xCA) { wakeAnswer = 0xCE; queue(AdapterFrameCodec.encodeShort(0xCE)) }
             return
         }
         val p = (frame as AdapterFrame.Data).payload
         val header = bytes(0x04, 0x80, 0x00, 0x0C, 0x14, 0x07)
+        if (p[0].u8() == 0x01 && p[1].u8() == 0x04) {
+            wakeAnswer = 0xCE
+        } else if (p[0].u8() == 0x01) {
+            // A setup message with the wrong number is only told the right one.
+            if (frame.control ushr 4 != expected) return queue(AdapterFrameCodec.encodeShort(0x88 or expected))
+            expected = (expected + 1) and 7
+            wakeAnswer = 0x88 or expected
+            if (p[1].u8() == 0x03 && unansweredConfigurations > 0) {
+                unansweredConfigurations--
+                return
+            }
+        }
         when {
             p[0].u8() == 0x01 && p[1].u8() == 0x03 -> {
                 speed = p[15].u8()

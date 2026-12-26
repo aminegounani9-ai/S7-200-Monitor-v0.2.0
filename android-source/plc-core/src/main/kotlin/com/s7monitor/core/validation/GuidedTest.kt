@@ -67,8 +67,9 @@ class GuidedTest(
                     break
                 }
                 failures += "${candidate.label}: ${error.layer}: ${error.message}"
-                // Another speed cannot repair the cable, the permission or the adapter protocol.
-                if (error.layer == LinkLayer.USB || error.layer == LinkLayer.ADAPTER) break
+                // Another speed cannot repair the cable or the permission. It may change what the adapter
+                // does, because the speed is part of its configuration.
+                if (error.layer == LinkLayer.USB) break
             }
         }
         if (speed == null) add(TestItem.CONNECTION, TestOutcome.FAILED, failures.joinToString("\n").ifEmpty { "Cancelled" })

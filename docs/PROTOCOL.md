@@ -29,7 +29,7 @@ The checksum is CRC-16/X.25 between the flags. libnodave computes it with a long
 
 ## Connection sequence
 
-1. Wake-up `FC`, which agrees the frame number.
+1. Wake-up `FC`, which agrees the frame number. Answers: `CE` start at 0, `88` to `8F` "I expect frame 0 to 7", `F8` reset first with `CA`. libnodave lists only `8A` to `8D`. The general rule is our deduction from its comments and from the `89` seen on the real adapter on 2026-12-26.
 2. Bus configuration `01 03 02 17 ..`, with the speed and the local station.
 3. Adapter start `01 08 02`.
 4. Connection request to the PLC station (`E0`), then confirmation (`D0`).

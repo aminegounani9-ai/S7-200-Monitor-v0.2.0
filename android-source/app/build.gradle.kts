@@ -13,8 +13,8 @@ android {
         applicationId = "com.s7monitor.usb"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.4.0-alpha3"
+        versionCode = 10
+        versionName = "0.4.0-alpha4"
     }
 
     signingConfigs {

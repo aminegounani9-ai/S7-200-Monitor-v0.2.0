@@ -44,7 +44,9 @@ class PcAdapterSession(
     private val port: UsbBulkPort,
     private val config: BusConfig,
     private val monitor: LinkMonitor,
-    private val timeoutMs: Int = 1000
+    private val timeoutMs: Int = 1000,
+    /** The adapter restarts its bus side when configured, which can take longer than a PLC answer. */
+    private val adapterTimeoutMs: Int = maxOf(timeoutMs, 3000)
 ) : PduLink {
     private val assembler = AdapterFrameAssembler()
     private var sequence = 0
@@ -53,30 +55,52 @@ class PcAdapterSession(
     private var adapterReady = false
     private var plcConnected = false
 
+    /** Everything received since the last wake-up message, to make adapter faults readable. */
+    private var heard = ByteArray(0)
+
     /** Text returned by the adapter to the configuration message, if it was printable. */
     var adapterIdentity: String? = null
         private set
 
     val discardedBytes: Long get() = assembler.discardedBytes
 
-    /** Wakes and configures the adapter. Nothing is addressed to the PLC here. */
+    /**
+     * Wakes and configures the adapter. Nothing is addressed to the PLC here.
+     *
+     * A real adapter was seen to accept the configuration without answering in time, then to
+     * expect the next frame number. So an unanswered configuration is sent again, after asking the
+     * adapter for its frame number, and once after a reset.
+     */
     fun openAdapter() {
-        synchroniseSequence()
-        sendData(
-            bytes(
-                0x01, 0x03, 0x02, 0x17, 0x00, 0x9F, 0x01, 0x3C, 0x00, 0x90, 0x01, 0x14, 0x00,
-                0x00, 0x05, config.speed.code, config.localStation, 0x1F, 0x05, 0x01, 0x01, 0x03, 0x80
-            )
-        )
-        val reply = receiveData("bus configuration", LinkLayer.ADAPTER).payload
+        val reply = configure()
         if (reply.size < 3 || reply[0].u8() != 0x01 || reply[1].u8() != 0x03) {
             throw LinkException(LinkLayer.ADAPTER, "Adapter rejected the bus configuration: ${reply.toHex()}")
         }
         val text = String(reply, 3, reply.size - 3, Charsets.ISO_8859_1).trim()
         adapterIdentity = text.takeIf { it.isNotEmpty() && it.all { c -> c in ' '..'~' } }
         sendData(if (text.startsWith("E=0330")) bytes(0x01, 0x0C, 0x02) else bytes(0x01, 0x08, 0x02))
-        receiveData("adapter start", LinkLayer.ADAPTER)
+        receiveData("adapter start", LinkLayer.ADAPTER, adapterTimeoutMs)
         adapterReady = true
+    }
+
+    private fun configure(): ByteArray {
+        val message = bytes(
+            0x01, 0x03, 0x02, 0x17, 0x00, 0x9F, 0x01, 0x3C, 0x00, 0x90, 0x01, 0x14, 0x00,
+            0x00, 0x05, config.speed.code, config.localStation, 0x1F, 0x05, 0x01, 0x01, 0x03, 0x80
+        )
+        var attempt = 1
+        while (true) {
+            if (attempt == 2) resetAdapter()
+            synchroniseSequence(asLibnodave = attempt == CONFIGURATION_ATTEMPTS)
+            sendData(message)
+            try {
+                return receiveData("bus configuration", LinkLayer.ADAPTER, adapterTimeoutMs).payload
+            } catch (error: LinkTimeoutException) {
+                if (attempt == CONFIGURATION_ATTEMPTS) throw error
+                monitor.info("Configuration attempt $attempt: ${error.message}")
+                attempt++
+            }
+        }
     }
 
     /** Opens the transport connection to the PLC. Success here proves a station answered. */
@@ -148,27 +172,41 @@ class PcAdapterSession(
         bytes(0x04, 0x80 or config.plcStation, 0x80, 0x0C, remoteReference, LOCAL_REFERENCE)
 
     /**
-     * Agrees a starting frame number. The adapter keeps its counter across USB sessions, so it can
-     * answer "ready", "already in sequence n" or "busy, reset first".
+     * Agrees a starting frame number. The adapter keeps its counter across USB sessions. It answers
+     * CE for "start at 0", 88 to 8F for "I expect frame 0 to 7", or F8 for "reset me first".
+     *
+     * [asLibnodave] keeps libnodave's own number for 8A, which is one lower than its comment and
+     * than the other codes suggest. Only used when the regular number got no answer.
      */
-    private fun synchroniseSequence() {
+    private fun synchroniseSequence(asLibnodave: Boolean) {
         assembler.clear()
+        var unknown: Int? = null
         repeat(MAX_SYNC_ATTEMPTS) {
+            heard = ByteArray(0)
             write(AdapterFrameCodec.encodeShort(0xFC))
             when (val control = receiveShort()) {
                 null, 0xCA -> Unit
                 0xCE -> { sequence = 0x77; return }
-                0x8A -> { sequence = 0x00; return }
-                0x8B -> { sequence = 0x22; return }
-                0x8C -> { sequence = 0x33; return }
-                0x8D -> { sequence = 0x44; return }
-                0xF8 -> { write(AdapterFrameCodec.encodeShort(0xCA)); receiveShort() }
-                else -> throw LinkException(
-                    LinkLayer.ADAPTER, "Unknown adapter wake-up answer 0x%02X".format(control)
-                )
+                in 0x88..0x8F -> {
+                    val expected = control and 0x07
+                    // sendData moves to the next number before sending.
+                    sequence = if (asLibnodave && control == 0x8A) 0x00 else ((expected + 7) and 0x07) * 0x11
+                    return
+                }
+                else -> {
+                    if (control != 0xF8) unknown = control
+                    resetAdapter()
+                }
             }
         }
+        unknown?.let { throw LinkException(LinkLayer.ADAPTER, "Unknown adapter wake-up answer 0x%02X".format(it)) }
         throw LinkTimeoutException(LinkLayer.ADAPTER, "Adapter did not answer the wake-up message")
+    }
+
+    /** Restarts the adapter's frame counter. The adapter handles this itself: nothing goes on the bus. */
+    private fun resetAdapter() {
+        write(AdapterFrameCodec.encodeShort(0xCA))
+        receiveShort()
     }
 
     private fun sendData(payload: ByteArray) {
@@ -196,10 +234,12 @@ class PcAdapterSession(
     }
 
     /** Waits for the next data frame. Short frames in between only acknowledge ours. */
-    private fun receiveData(step: String, layer: LinkLayer): AdapterFrame.Data {
-        val deadline = deadline()
+    private fun receiveData(step: String, layer: LinkLayer, timeout: Int = timeoutMs): AdapterFrame.Data {
+        val deadline = deadline(timeout)
         while (true) {
-            val frame = receive(deadline) ?: throw LinkTimeoutException(layer, "Timeout waiting for $step")
+            val frame = receive(deadline) ?: throw LinkTimeoutException(
+                layer, "Timeout waiting for $step" + if (layer == LinkLayer.ADAPTER) ". Received: ${heard.toHex().ifEmpty { "nothing" }}" else ""
+            )
             if (frame is AdapterFrame.Data) return frame
         }
     }
@@ -213,15 +253,18 @@ class PcAdapterSession(
             if (chunk.isNotEmpty()) {
                 monitor.frame(TraceEntry.Direction.RX, chunk)
                 assembler.append(chunk)
+                if (!adapterReady) heard = (heard + chunk).takeLast(MAX_HEARD).toByteArray()
             }
         }
     }
 
-    private fun deadline() = System.nanoTime() + timeoutMs * 1_000_000L
+    private fun deadline(timeout: Int = timeoutMs) = System.nanoTime() + timeout * 1_000_000L
 
     private companion object {
         const val LOCAL_REFERENCE = 0x14
         const val MAX_SYNC_ATTEMPTS = 5
+        const val CONFIGURATION_ATTEMPTS = 3
+        const val MAX_HEARD = 64
         const val MAX_FRAMES_PER_REPLY = 5
     }
 }
