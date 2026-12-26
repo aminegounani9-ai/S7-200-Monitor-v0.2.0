@@ -49,6 +49,11 @@ class AppSettings(context: Context) {
         "${it.address}|${if (it.fault) "FAULT" else "RUN"}|${it.name.replace('\n', ' ')}"
     }).apply()
 
+    /** Rate per minute of a stored value that is a counter, 0 when no rate is given, null when it is not a counter. */
+    fun counterRate(sourceId: Long): Double? = store.getString("counter.$sourceId", null)?.toDoubleOrNull()
+
+    fun setCounterRate(sourceId: Long, perMinute: Double?) = store.edit().putString("counter.$sourceId", perMinute?.toString()).apply()
+
     fun watchList(plcId: Long): List<String> =
         store.getString("watch.$plcId", "").orEmpty().split(' ').filter { it.isNotEmpty() }
 

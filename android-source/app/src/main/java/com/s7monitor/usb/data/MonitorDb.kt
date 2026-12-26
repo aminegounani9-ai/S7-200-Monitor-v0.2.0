@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.s7monitor.core.adapter.BusConfig
 import com.s7monitor.core.adapter.BusSpeed
+import com.s7monitor.core.history.CounterReading
 import com.s7monitor.core.history.EventCategory
 import com.s7monitor.core.history.JournalEntry
 import com.s7monitor.core.history.JournalLayout
@@ -231,6 +232,14 @@ class MonitorDb(context: Context) : SQLiteOpenHelper(context, "s7_io_history.db"
             cursor.moveToNext()
             PlcRecord(cursor.text("source_name"), cursor.text("plc_time"), cursor.text("value"), cursor.text("unit"), cursor.long("read_at"))
         }
+    }
+
+    /** Every value kept for a counter, oldest first. Text that is not a whole number is left out. */
+    fun counterReadings(sourceId: Long): List<CounterReading> = readableDatabase.rawQuery(
+        "SELECT value, read_at FROM plc_record WHERE source_id=? ORDER BY id", arrayOf(sourceId.toString())
+    ).use { cursor ->
+        // A high value is kept as "65535 (-1)": a counter is the unsigned part.
+        List(cursor.count) { cursor.moveToNext(); cursor.getString(0).substringBefore(' ').toLongOrNull()?.let { CounterReading(cursor.getLong(1), it) } }.filterNotNull()
     }
 
     /** Last recorded state of each bit, to compare with the first reading of a new session. */

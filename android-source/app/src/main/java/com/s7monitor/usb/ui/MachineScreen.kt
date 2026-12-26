@@ -4,8 +4,11 @@ import android.app.AlertDialog
 import android.widget.Button
 import android.widget.LinearLayout
 import com.s7monitor.core.export.CsvWriter
+import com.s7monitor.core.history.CounterReading
 import com.s7monitor.core.history.JournalLayout
 import com.s7monitor.core.history.OnPeriod
+import com.s7monitor.core.history.counterSteps
+import com.s7monitor.core.history.estimatedTime
 import com.s7monitor.core.history.onPeriods
 import com.s7monitor.core.history.onTimePerDay
 import com.s7monitor.core.plc.DataType
@@ -185,11 +188,16 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
     }
 
     private fun showStored() {
-        activity.background({ db.sources(plcId) to db.records(plcId, SHOWN) }) { result ->
-            val (sources, records) = result.getOrElse { sourceStatus.text = it.message; return@background }
+        activity.background({
+            val sources = db.sources(plcId)
+            val counters = sources.filter { settings.counterRate(it.id) != null }.associate { it.id to db.counterReadings(it.id) }
+            Triple(sources, counters, db.records(plcId, SHOWN))
+        }) { result ->
+            val (sources, counters, records) = result.getOrElse { sourceStatus.text = it.message; return@background }
             sourceList.removeAllViews()
             sources.forEach { source ->
-                sourceList.addView(ui.button("${source.name}  (${place(source)})") { removeSource(source) })
+                sourceList.addView(ui.button("${source.name}  (${place(source)})") { sourceMenu(source, counters[source.id]) })
+                counters[source.id]?.let { sourceList.addView(ui.text(production(source, it), 14f)) }
                 engine.state.sourceProblems[source.id]?.let { sourceList.addView(ui.text(it, 13f, Palette.ORANGE)) }
             }
             if (sources.isEmpty()) sourceList.addView(ui.muted(tr(
@@ -217,6 +225,55 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
         }
     }
 
+    private fun sourceMenu(source: PlcSource, readings: List<CounterReading>?) {
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        if (readings != null) actions += tr("Production entre les relevés", "Production between readings") to { showProduction(source, readings) }
+        if (source.address != null && source.address.type != DataType.BIT) actions += tr("Compteur et cadence", "Counter and rate") to { editCounter(source) }
+        actions += tr("Retirer", "Remove") to { removeSource(source) }
+        choose(source.name, actions.map { it.first }) { actions[it].second() }
+    }
+
+    /** The PLC counts while the phone is away: two readings give what was produced in between. */
+    private fun production(source: PlcSource, readings: List<CounterReading>): String {
+        val steps = counterSteps(readings)
+        if (steps.isEmpty()) return tr("Premier relevé fait. La production s'affichera quand la valeur aura changé.", "First reading done. Production shows once the value has changed.")
+        val resets = steps.count { it.increase == null }
+        val total = amount(source, steps.sumOf { it.increase ?: 0 })
+        return tr("Dernier changement : ", "Last change: ") + (steps.last().increase?.let { amount(source, it) } ?: resetText()) +
+            "\n" + tr("Total depuis le ${formatTime(readings.first().time).take(16)} : $total", "Total since ${formatTime(readings.first().time).take(16)}: $total") +
+            if (resets == 0) "" else "\n" + tr("Remises à zéro vues : $resets. Le total réel est plus grand.", "Resets seen: $resets. The real total is higher.")
+    }
+
+    private fun amount(source: PlcSource, increase: Long): String {
+        val rate = settings.counterRate(source.id) ?: 0.0
+        val time = if (rate > 0) duration(estimatedTime(increase, rate)).substringBeforeLast(' ').substringBeforeLast(' ') else null
+        return "+$increase ${source.unit}".trim() + time?.let { tr(", environ $it de marche (estimation)", ", about $it running (estimate)") }.orEmpty()
+    }
+
+    private fun resetText() = tr("remis à zéro, production inconnue", "reset, production unknown")
+
+    private fun showProduction(source: PlcSource, readings: List<CounterReading>) {
+        val steps = counterSteps(readings)
+        ui.message(source.name, steps.takeLast(SHOWN).reversed().joinToString("\n\n") {
+            "${formatTime(it.from.time).take(16)}  ${it.from.value}\n${formatTime(it.to.time).take(16)}  ${it.to.value}\n" + (it.increase?.let { more -> amount(source, more) } ?: resetText())
+        }.ifEmpty { production(source, readings) })
+    }
+
+    private fun editCounter(source: PlcSource) {
+        val current = settings.counterRate(source.id)
+        var counter = current != null
+        val rate = ui.input(tr("vide si inconnue", "empty if unknown"), current?.takeIf { it > 0 }?.toString().orEmpty())
+        form(source.name, tr("Enregistrer", "Save"), listOf(
+            tr("Cette valeur est", "This value is") to ui.spinner(listOf(tr("Une valeur simple", "A plain value"), tr("Un compteur qui augmente", "A counter that goes up")), if (counter) 1 else 0) { counter = it == 1 },
+            tr("Cadence réelle par minute, pour estimer le temps de marche", "Real rate per minute, to estimate running time") to rate
+        )) {
+            val text = rate.text.toString().trim().replace(',', '.')
+            val perMinute = if (text.isEmpty()) 0.0 else requireNotNull(text.toDoubleOrNull()?.takeIf { it > 0 && it < 1_000_000 }) { tr("Cadence non valide", "Not a valid rate") }
+            settings.setCounterRate(source.id, if (counter) perMinute else null)
+            showStored()
+        }
+    }
+
     private fun removeSource(source: PlcSource) = choose(source.name, listOf(
         tr("Ne plus lire, garder l'historique", "Stop reading, keep its history"),
         tr("Ne plus lire et effacer son historique du téléphone", "Stop reading and erase its history from the phone")
@@ -229,12 +286,16 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
         val name = ui.input(tr("Nom, par exemple Heures de marche", "Name, for example Running hours"))
         val address = ui.input("VD200")
         val unit = ui.input(tr("Unité, par exemple h", "Unit, for example h"))
-        form(tr("Valeur mémorisée", "Stored value"), checkInPlc, listOf(tr("Nom", "Name") to name, tr("Adresse", "Address") to address, tr("Unité", "Unit") to unit)) {
+        var counter = false
+        form(tr("Valeur mémorisée", "Stored value"), checkInPlc, listOf(tr("Nom", "Name") to name, tr("Adresse", "Address") to address, tr("Unité", "Unit") to unit,
+            tr("Cette valeur est", "This value is") to ui.spinner(listOf(tr("Une valeur simple", "A plain value"), tr("Un compteur qui augmente", "A counter that goes up")), 0) { counter = it == 1 }
+        )) {
             val parsed = requireNotNull(PlcAddress.parse(address.text.toString())?.takeIf { it.type != DataType.ELEMENT }) {
                 tr("Adresse non valide. Les compteurs C et temporisateurs T ne sont pas encore décodés.", "Not a valid address. Counters C and timers T are not decoded yet.")
             }
             val source = PlcSource(plcId = plcId, name = required(name.text), unit = unit.text.toString().trim(), address = parsed)
-            preview(source) { client -> listOf(client.read(parsed).decimal + " " + source.unit) }
+            require(!counter || parsed.type != DataType.BIT) { tr("Un bit ne peut pas être un compteur", "A bit cannot be a counter") }
+            preview(source, counter) { client -> listOf(client.read(parsed).decimal + " " + source.unit) }
         }
     }
 
@@ -270,7 +331,7 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
     private fun required(text: CharSequence): String = text.toString().trim().also { require(it.isNotEmpty()) { tr("Nom manquant", "A name is missing") } }
 
     /** Shows what the PLC really holds there before the source is accepted. No line means nothing valid. */
-    private fun preview(source: PlcSource, read: (S7Client) -> List<String>) {
+    private fun preview(source: PlcSource, counter: Boolean = false, read: (S7Client) -> List<String>) {
         if (engine.state.plc != PlcStatus.ONLINE) return activity.toast(tr("Connectez-vous au PLC pour vérifier cet emplacement.", "Connect to the PLC to check this place."))
         engine.request(read) { result ->
             result.onFailure { ui.message(source.name, layerText(it)) }.onSuccess { lines ->
@@ -279,7 +340,8 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
                     tr("Est-ce le bon contenu ?", "Is this the right content?"),
                     "${source.name}, ${place(source)}\n\n" + lines.joinToString("\n"), tr("Oui, ajouter", "Yes, add")
                 ) {
-                    db.addSource(source)
+                    val id = db.addSource(source)
+                    if (counter) settings.setCounterRate(id, 0.0)
                     showStored()
                     read()
                 }

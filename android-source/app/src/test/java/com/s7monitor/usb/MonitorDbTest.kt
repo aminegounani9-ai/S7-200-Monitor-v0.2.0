@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import com.s7monitor.core.adapter.BusSpeed
+import com.s7monitor.core.history.CounterReading
 import com.s7monitor.core.history.EventCategory
 import com.s7monitor.core.history.JournalEntry
 import com.s7monitor.core.history.JournalLayout
@@ -89,6 +90,16 @@ class MonitorDbTest {
         assertEquals(5, db.records(1).size)
         db.deleteSource(saved.id, withRecords = true)
         assertEquals(3, db.records(1).size)
+    }
+
+    @Test fun counterReadingsComeOldestFirst() = MonitorDb(context).use { db ->
+        val total = PlcSource(plcId = 1, name = "Total", address = PlcAddress.parse("VD504")).let { it.copy(id = db.addSource(it)) }
+        val other = PlcSource(plcId = 1, name = "Other", address = PlcAddress.parse("VW516")).let { it.copy(id = db.addSource(it)) }
+        db.addValue(total, "95200", 10)
+        db.addValue(other, "66", 15)
+        db.addValue(total, "95200", 20)
+        db.addValue(total, "4294967295 (-1)", 30)
+        assertEquals(listOf(CounterReading(10, 95_200), CounterReading(30, 4_294_967_295)), db.counterReadings(total.id))
     }
 
     @Test fun lastStatesUseTheNewestEvent() = MonitorDb(context).use { db ->
