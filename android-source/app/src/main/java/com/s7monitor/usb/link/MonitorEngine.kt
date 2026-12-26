@@ -321,7 +321,7 @@ class MonitorEngine(
                                 sourcesAt = now
                                 readSources(run, client)
                             }
-                            serve(run, client, started)
+                            serve(run, session, client, started)
                         }
                     } finally {
                         session.close()
@@ -379,10 +379,15 @@ class MonitorEngine(
     }
 
     /** Waits for the next poll while answering requests from the screens. */
-    private fun serve(run: Run, client: S7Client, started: Long) {
+    private fun serve(run: Run, session: PcAdapterSession, client: S7Client, started: Long) {
         while (run.active) {
             val wait = settings.refreshMs - (System.nanoTime() - started) / 1_000_000
-            val task = (if (wait > 0) tasks.poll(wait, TimeUnit.MILLISECONDS) else tasks.poll()) ?: return
+            val task = if (wait > 0) tasks.poll(minOf(wait, KEEP_ALIVE_INTERVAL_MS), TimeUnit.MILLISECONDS) else tasks.poll()
+            if (task == null) {
+                if (wait <= KEEP_ALIVE_INTERVAL_MS) return
+                session.keepAlive()
+                continue
+            }
             if (task.run !== run) continue
             try {
                 task.work(client)
@@ -430,6 +435,7 @@ class MonitorEngine(
         }
 
         private const val PERMISSION_ACTION = "com.s7monitor.usb.USB_PERMISSION"
+        private const val KEEP_ALIVE_INTERVAL_MS = 1000L
         private const val MAX_ERRORS_PER_OUTAGE = 5
         private const val SEEN_INTERVAL_MS = 10_000L
         private const val SOURCES_INTERVAL_MS = 60_000L

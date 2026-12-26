@@ -41,7 +41,6 @@ class GuidedTest(
     private val latestYear: Int,
     private val copyProgram: Boolean,
     private val observeMs: Long = 20_000,
-    private val adapterWaitMs: Int = 15_000,
     private val cancelled: () -> Boolean = { false },
     private val starting: (TestItem) -> Unit = {},
     private val finished: (TestStep) -> Unit = {}
@@ -55,7 +54,6 @@ class GuidedTest(
         // The configured speed first, then the others: the user may not know it.
         val speeds = listOf(config.speed) + (BusSpeed.entries - config.speed)
         val failures = mutableListOf<String>()
-        var adapterFault = false
         starting(TestItem.CONNECTION)
         for (candidate in speeds) {
             if (cancelled()) break
@@ -68,18 +66,10 @@ class GuidedTest(
                         ?.let { add(it, TestOutcome.FAILED, "${error.layer}: ${error.message}") }
                     break
                 }
-                adapterFault = error.layer == LinkLayer.ADAPTER
                 failures += "${candidate.label}: ${error.layer}: ${error.message}"
                 // Another speed cannot repair the cable or the permission. It may change what the adapter
                 // does, because the speed is part of its configuration.
                 if (error.layer == LinkLayer.USB) break
-            }
-        }
-        if (adapterFault && speed == null && !cancelled()) {
-            failures += try {
-                open().use { PcAdapterSession(it, config, monitor, timeoutMs).diagnoseAdapter(adapterWaitMs) }
-            } catch (error: LinkException) {
-                "Adapter check: ${error.message}"
             }
         }
         if (speed == null) add(TestItem.CONNECTION, TestOutcome.FAILED, failures.joinToString("\n").ifEmpty { "Cancelled" })

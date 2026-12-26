@@ -13,7 +13,7 @@ import com.s7monitor.core.u8
  * payload, so a 7E inside it is not escaped.
  *
  * Siemens does not publish this format. It is implemented from the behaviour of the open source
- * libnodave library ("MPI3" transport); see docs/PROTOCOL.md for sources and validation status.
+ * libraries libnodave ("MPI3" transport) and mpi-s7; see docs/PROTOCOL.md for sources and validation status.
  */
 object AdapterFrameCodec {
     const val FLAG = 0x7E

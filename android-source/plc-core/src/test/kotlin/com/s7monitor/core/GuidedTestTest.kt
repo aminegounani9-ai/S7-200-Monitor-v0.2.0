@@ -64,7 +64,6 @@ class GuidedTestTest {
         val detail = run().steps.first().detail
         // The speed is part of the adapter configuration, so an adapter fault does not end the search.
         assertEquals(3, detail.lines().count { "ADAPTER" in it })
-        assertTrue(detail, "Version request: Adapter did not answer" in detail)
     }
 
     @Test fun lostLinkIsReportedOnTheStepThatBroke() {

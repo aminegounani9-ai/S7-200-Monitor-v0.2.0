@@ -24,7 +24,7 @@ data class PlcProfile(
     val notes: String = "",
     val station: Int = 2,
     val localStation: Int = 0,
-    val speed: BusSpeed = BusSpeed.KBPS_187_5
+    val speed: BusSpeed = BusSpeed.KBPS_9_6
 ) {
     val bus: BusConfig get() = BusConfig(speed, station, localStation)
 }

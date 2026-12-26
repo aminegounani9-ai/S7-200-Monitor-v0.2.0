@@ -61,61 +61,55 @@ class PcAdapterSessionTest {
     private val adapter = SimulatedAdapter()
     private fun session(config: BusConfig = BusConfig()) = PcAdapterSession(adapter, config, monitor, timeoutMs = 60, adapterTimeoutMs = 60)
 
-    @Test fun sendsPublishedConfiguration() {
+    /** Bytes written out from the S7-200 settings published in mpi-s7. */
+    @Test fun sendsPublishedS7200Configuration() {
         session(BusConfig(BusSpeed.KBPS_19_2, 2, 1)).openAdapter()
+        val data = adapter.received.filter { it.size > 5 }
         assertEquals("7E FC 9B CD 7E", adapter.received[0].toHex())
+        assertEquals("01 0D 02", data[0].copyOfRange(4, 7).toHex())
         assertEquals(
-            "01 03 02 17 00 9F 01 3C 00 90 01 14 00 00 05 01 01 1F 05 01 01 03 80",
-            adapter.received[1].copyOfRange(4, 27).toHex()
+            "01 03 02 64 00 2C 01 25 00 3C 00 16 00 00 0A 01 01 0F 01 01 00 03 C9 FF 00 01 00 0C 00 14 00 3C 00 00 00",
+            data[1].copyOfRange(4, 39).toHex()
         )
-        assertEquals(0, adapter.received[1][1].u8())
+        assertEquals(listOf(0x00, 0x11), data.map { it[1].u8() })
     }
 
-    @Test fun resetsBusyAdapter() {
-        adapter.wakeAnswer = 0xF8
+    @Test fun numbersAndConfirmationsStayInStepPastTheWrap() {
+        val session = session().apply { openAdapter(); connectPlc() }
+        repeat(20) { session.exchange(hexToBytes("32 01 00 00 00 01 00 08 00 00 F0 00 00 01 00 01 00 F0")) }
+        session.close()
+        assertEquals(0, adapter.violations)
+        assertEquals("7E CA 2E 99 7E", adapter.received.last().toHex())
+    }
+
+    @Test fun returnsTheKeepAlive() {
+        adapter.demandsKeepAlive = true
         session().openAdapter()
-        assertEquals("7E CA 2E 99 7E", adapter.received[1].toHex())
+        assertTrue(adapter.received.any { it.toHex() == "7E 8A " + AdapterFrameCodec.encodeShort(0x8A).copyOfRange(2, 5).toHex() })
     }
 
-    @Test fun continuesFromTheNumberTheAdapterExpects() {
-        for (expected in 0..7) {
-            adapter.received.clear()
-            adapter.wakeAnswer = 0x88 or expected
-            session().openAdapter()
-            assertEquals(expected * 0x11, adapter.received[1][1].u8())
-        }
+    @Test fun triesTheSecondSettingWhenNoStationIsFound() {
+        adapter.configurationAnswers += "E=031A"
+        session().openAdapter()
+        assertEquals(0xC0, adapter.received.last { it.size == 42 }[26].u8())
     }
 
-    /** Sequence seen on the owner's adapter on 2026-12-26: no answer to the configuration, then 89. */
-    @Test fun recoversFromAnUnansweredConfiguration() {
-        for (lost in 1..2) {
-            adapter.wakeAnswer = 0xCE
-            adapter.unansweredConfigurations = lost
-            session().apply { openAdapter(); connectPlc(); close() }
-        }
-    }
-
-    @Test fun adapterFaultShowsWhatWasReceived() {
-        adapter.unansweredConfigurations = 99
-        val error = assertThrows(LinkTimeoutException::class.java) { session().openAdapter() }
+    @Test fun configurationErrorsNameTheFaultyLayer() {
+        adapter.configurationAnswers += listOf("E=031A", "E=031A")
+        assertEquals(LinkLayer.PLC, assertThrows(LinkException::class.java) { session().openAdapter() }.layer)
+        adapter.configurationAnswers += "E=0311"
+        val error = assertThrows(LinkException::class.java) { session().openAdapter() }
         assertEquals(LinkLayer.ADAPTER, error.layer)
-        assertTrue(error.message!!, error.message!!.endsWith("Received: " + AdapterFrameCodec.encodeShort(0x89).toHex()))
+        assertTrue(error.message!!, "E=0311 (hardware defective)" in error.message!!)
     }
 
-    @Test fun adapterCheckReportsAnswersAndSilence() {
-        adapter.unansweredConfigurations = 1
-        val lines = session().diagnoseAdapter(waitMs = 60).lines()
-        assertTrue(lines[0], lines[0].startsWith("Version request: ") && "ANSWER 01 0D 20" in lines[0])
-        assertTrue(lines[1], lines[1].endsWith("no answer in 60 ms"))
-        // Only messages for the adapter itself: nothing starts the bus or addresses the PLC.
-        val sent = adapter.received.filter { it.size > 5 }.map { it[4].u8() to it[5].u8() }
-        assertEquals(listOf(0x01 to 0x0D, 0x01 to 0x03), sent)
-    }
-
-    @Test fun unknownWakeAnswerIsResetFirst() {
-        adapter.wakeAnswer = 0x55
-        session().openAdapter()
-        assertEquals("7E CA 2E 99 7E", adapter.received[1].toHex())
+    @Test fun leftoverSessionIsEndedFirst() {
+        for (answer in listOf(0xF8, 0x89, 0x98)) {
+            adapter.received.clear()
+            adapter.wakeAnswer = answer
+            session().apply { openAdapter(); connectPlc() }
+            assertEquals("7E CA 2E 99 7E", adapter.received[1].toHex())
+        }
     }
 
     @Test fun silentAdapterIsAdapterFault() {
@@ -134,7 +128,7 @@ class PcAdapterSessionTest {
         val session = session().apply { openAdapter(); connectPlc() }
         session.exchange(hexToBytes("32 01 00 00 00 01 00 08 00 00 F0 00 00 01 00 01 00 F0"))
         val ack = adapter.received.last()
-        assertEquals("04 82 80 0C 07 14 B0 01 01", ack.copyOfRange(4, 13).toHex())
+        assertEquals("04 82 00 0C 07 14 B0 01 01", ack.copyOfRange(4, 13).toHex())
     }
 
     @Test fun refusesWritesBeforeTransmitting() {
