@@ -2,7 +2,7 @@
 
 Read-only Android monitoring application for a Siemens S7-200 CPU 226, connected through the SIMATIC PC Adapter USB `6ES7 972-0CB20-0XA0` and USB OTG. It works offline.
 
-**Version 0.4.0-alpha9. It connects to a real CPU 226 and reads it. Three totals in V memory agree with the machine's panel; inputs and outputs are not checked against the machine yet.** Test it only with the machine stopped and made safe. See [the validation status](docs/VALIDATION.md).
+**Version 0.4.0-alpha10. It connects to a real CPU 226 and reads it. Three totals in V memory agree with the machine's panel; inputs and outputs are not checked against the machine yet.** Test it only with the machine stopped and made safe. See [the validation status](docs/VALIDATION.md).
 
 ## What it does
 
@@ -10,6 +10,7 @@ Read-only Android monitoring application for a Siemens S7-200 CPU 226, connected
 - Records each change with its time, previous value and new value, and each connection loss.
 - Calculates running time per day, starts and faults from the signals you name on each machine, counting only the time the PLC was really being read.
 - Reads counters the PLC program keeps, such as total output, and shows what was produced between two visits, with an estimated running time if you give the machine's rate.
+- Imports the running hours, starts, stops and power cuts that a small PLC program keeps while the phone is away. You load that program yourself with Micro/WIN: see [plc-program](plc-program/README.md).
 - Reads dates, counters and running hours that the PLC program itself stores in memory, and keeps each record once.
 - Filters the history, draws signal timelines, and exports to CSV, Excel and PDF.
 - Exports data memory and archives Micro/WIN project files, with SHA-256 checks.

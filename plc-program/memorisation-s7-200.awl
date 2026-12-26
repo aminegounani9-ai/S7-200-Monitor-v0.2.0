@@ -1,0 +1,71 @@
+ORGANIZATION_BLOCK MAIN:OB1
+TITLE=Memorisation des marches et arrets
+BEGIN
+Network 1 // A la mise en RUN : terminer une marche coupee par une panne de courant
+LD     SM0.1
+CALL   SBR1
+Network 2 // Une fois par seconde : compter et surveiller la marche
+LD     SM0.5
+EU
+CALL   SBR0
+END_ORGANIZATION_BLOCK
+SUBROUTINE_BLOCK SECONDE:SBR0
+TITLE=Appele une fois par seconde
+BEGIN
+Network 1 // SIGNAL MACHINE EN MARCHE : la seule ligne a changer est I0.0
+LD     I0.0
+=      V9022.1
+Network 2 // Lire l'horloge de l'automate
+LD     SM0.0
+TODR   VB9012
+Network 3 // La machine demarre : code 1
+LD     V9022.1
+AN     V9022.0
+S      V9022.0, 1
+INCD   VD9004
+MOVW   +1, VW9020
+CALL   SBR2
+Network 4 // La machine s'arrete : code 2
+LDN    V9022.1
+A      V9022.0
+R      V9022.0, 1
+MOVW   +2, VW9020
+CALL   SBR2
+Network 5 // En marche : une seconde de plus, et garder l'heure de la derniere seconde vue
+LD     V9022.0
+INCD   VD9000
+BMB    VB9012, VB9030, 8
+END_SUBROUTINE_BLOCK
+SUBROUTINE_BLOCK DEPART:SBR1
+TITLE=Appele une seule fois, a la mise en RUN
+BEGIN
+Network 1 // Premiere utilisation seulement : effacer VB9000 a VB10099
+LDW<>  VW9010, 16#5337
+FILL   +0, VW9000, 250
+FILL   +0, VW9500, 250
+FILL   +0, VW10000, 50
+MOVW   16#5337, VW9010
+Network 2 // La machine marchait avant la coupure : arret a la derniere seconde vue, code 3
+LD     V9022.0
+R      V9022.0, 1
+BMB    VB9030, VB9012, 8
+MOVW   +3, VW9020
+CALL   SBR2
+END_SUBROUTINE_BLOCK
+SUBROUTINE_BLOCK NOTER:SBR2
+TITLE=Ajouter une ligne au journal : 100 lignes de 10 octets depuis VB9100
+BEGIN
+Network 1 // Position de la ligne
+LD     SM0.0
+ITD    VW9008, VD9040
+*D     +10, VD9040
+MOVD   &VB9100, VD9024
++D     VD9040, VD9024
+Network 2 // Copier la date, l'heure et le code
+LD     SM0.0
+BMB    VB9012, *VD9024, 10
+INCW   VW9008
+Network 3 // Apres 100 lignes, recommencer au debut
+LDW>=  VW9008, +100
+MOVW   +0, VW9008
+END_SUBROUTINE_BLOCK

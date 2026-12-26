@@ -11,7 +11,7 @@ A successful build or a passing simulation is not proof of PLC communication.
 
 ## Status
 
-0.4.0-alpha9 passes 80 automated tests and lint with the official Android SDK 35.
+0.4.0-alpha10 passes 84 automated tests and lint with the official Android SDK 35.
 
 **First successful connection, 2026-12-26, alpha7.** Galaxy A35, adapter version V00.85, bench "CPU 226 CN", firmware 02.01, Port 0, station 2, 9.6 kbit/s. 169 requests, 169 answers, no error, about 0.29 s per request.
 
@@ -29,6 +29,8 @@ A successful build or a passing simulation is not proof of PLC communication.
 - No date is stored in V memory by this program.
 - V memory agrees with the machine's operator panel, photographed about 5 minutes later: its three production totals were each found at exactly one place, as 32-bit values. This is the first check of values read from V memory against another source.
 - alpha9 can mark such a stored value as a counter and shows what it counted between two readings. Tested without hardware only: no second reading of the machine exists yet. Running time from a counter is an estimate from a rate the user gives, never a measurement.
+
+**Memory program (alpha10).** `plc-program/memorisation-s7-200.awl` was run in a small interpreter in the tests: runs, power cuts, the circular journal, and no write outside VB9000 to VB10099. It has not been imported in Micro/WIN or run in a real CPU yet.
 
 **Earlier failures the same day** (alpha3 to alpha6): the adapter confirmed the bus configuration but never answered it. The application used the S7-300 settings and did not confirm frames. Fixed in alpha7 with the settings published by mpi-s7.
 

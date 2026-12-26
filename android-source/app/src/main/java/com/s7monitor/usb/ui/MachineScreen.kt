@@ -6,6 +6,7 @@ import android.widget.LinearLayout
 import com.s7monitor.core.export.CsvWriter
 import com.s7monitor.core.history.CounterReading
 import com.s7monitor.core.history.JournalLayout
+import com.s7monitor.core.history.MemoryProgram
 import com.s7monitor.core.history.OnPeriod
 import com.s7monitor.core.history.counterSteps
 import com.s7monitor.core.history.estimatedTime
@@ -19,11 +20,14 @@ import com.s7monitor.usb.MainActivity
 import com.s7monitor.usb.data.AppSettings
 import com.s7monitor.usb.data.EventFilter
 import com.s7monitor.usb.data.MachineSignal
+import com.s7monitor.usb.data.PlcRecord
 import com.s7monitor.usb.data.PlcSource
 import com.s7monitor.usb.link.EngineState
 import com.s7monitor.usb.link.MonitorEngine
 import com.s7monitor.usb.link.PlcStatus
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
@@ -41,6 +45,9 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
     private val sourceList: LinearLayout = ui.column()
     private val recordList: LinearLayout = ui.column()
 
+    private val findMemory: Button = ui.button(tr("Trouver le programme", "Find the program")) { findMemoryProgram() }
+    private val memoryNote = ui.text("")
+
     private val checkInPlc = tr("Vérifier dans le PLC", "Check in the PLC")
     private var refreshedAt = 0L
     private var shownReading = 0L
@@ -55,6 +62,14 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
             work.buttons(button(tr("Ajouter un signal", "Add a signal")) { addSignal() }, button("CSV") { exportPeriods() })
             work.addView(signalNote)
             work.addView(signalList)
+
+            val memory = body.card(tr("Heures mémorisées par l'automate", "Hours stored by the PLC"))
+            memory.addView(muted(tr(
+                "Avec notre programme de mémorisation chargé par Micro/WIN, l'automate garde les heures de marche, les démarrages et les arrêts sans le téléphone. L'application les importe à chaque connexion. Elle n'écrit rien dans l'automate.",
+                "With our memory program loaded by Micro/WIN, the PLC keeps running hours, starts and stops without the phone. The application imports them on each connection. It writes nothing to the PLC."
+            )))
+            memory.buttons(findMemory, button("CSV") { exportMemory() })
+            memory.addView(memoryNote)
 
             val stored = body.card(tr("Mémorisé par le programme du PLC", "Stored by the PLC program"))
             stored.addView(muted(tr(
@@ -83,6 +98,7 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
         val online = state.plc == PlcStatus.ONLINE
         readNow.isEnabled = online
         findDates.isEnabled = online
+        findMemory.isEnabled = online
         if (state.sourcesReadAt != shownReading) {
             shownReading = state.sourcesReadAt
             showStored()
@@ -191,9 +207,10 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
         activity.background({
             val sources = db.sources(plcId)
             val counters = sources.filter { settings.counterRate(it.id) != null }.associate { it.id to db.counterReadings(it.id) }
-            Triple(sources, counters, db.records(plcId, SHOWN))
+            Stored(sources, counters, db.records(plcId, SHOWN), memoryText(sources))
         }) { result ->
-            val (sources, counters, records) = result.getOrElse { sourceStatus.text = it.message; return@background }
+            val (sources, counters, records, memory) = result.getOrElse { sourceStatus.text = it.message; return@background }
+            memoryNote.text = memory
             sourceList.removeAllViews()
             sources.forEach { source ->
                 sourceList.addView(ui.button("${source.name}  (${place(source)})") { sourceMenu(source, counters[source.id]) })
@@ -212,6 +229,73 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
                     addView(ui.muted("${record.sourceName}, ${tr("lu le", "read")} ${formatTime(record.readAt).take(19)}"))
                 })
             }
+        }
+    }
+
+    private data class Stored(val sources: List<PlcSource>, val counters: Map<Long, List<CounterReading>>, val records: List<PlcRecord>, val memory: String)
+
+    private fun findMemoryProgram() = engine.request({ client -> client.readRange(MemoryArea.VARIABLES, MemoryProgram.START, MemoryProgram.HEADER) }) { result ->
+        result.onFailure { memoryNote.text = layerText(it) }.onSuccess { data ->
+            val header = MemoryProgram.header(data)
+            if (header == null) {
+                memoryNote.text = tr("Le programme de mémorisation n'est pas dans cet automate.", "The memory program is not in this PLC.")
+                return@onSuccess
+            }
+            ui.confirm(
+                tr("Programme trouvé", "Program found"),
+                tr("Temps de marche : ", "Running time: ") + duration(header.runSeconds * 1000) + "\n" + tr("Démarrages : ", "Starts: ") + header.starts +
+                    "\n" + tr("Machine : ", "Machine: ") + (if (header.running) tr("en marche", "running") else tr("arrêtée", "stopped")) +
+                    "\n" + tr("Horloge de l'automate : ", "PLC clock: ") + clockText(header.clock),
+                tr("Importer", "Import")
+            ) {
+                val known = db.sources(plcId)
+                val name = tr("Automate : ", "PLC: ")
+                listOf(
+                    PlcSource(plcId = plcId, name = name + tr("secondes de marche", "running seconds"), unit = "s", address = MemoryProgram.RUN_SECONDS),
+                    PlcSource(plcId = plcId, name = name + tr("démarrages", "starts"), address = MemoryProgram.STARTS),
+                    PlcSource(plcId = plcId, name = name + tr("marche 1, arrêt 2, coupure 3", "start 1, stop 2, power cut 3"), journal = MemoryProgram.JOURNAL)
+                ).filter { new -> known.none { it.address == new.address && it.journal == new.journal } }.forEach { db.addSource(it) }
+                read()
+            }
+        }
+    }
+
+    private fun clockText(clock: LocalDateTime?): String {
+        if (clock == null) return tr("non lisible. Réglez-la avec Micro/WIN.", "not readable. Set it with Micro/WIN.")
+        val wrong = Duration.between(clock, LocalDateTime.now()).abs() > CLOCK_TOLERANCE
+        return clock.toString().replace('T', ' ') + if (wrong) tr("\nElle n'est pas à l'heure : les dates seront fausses, les heures de marche restent justes. Réglez-la avec Micro/WIN.", "\nIt is wrong: dates will be wrong, running hours stay right. Set it with Micro/WIN.") else ""
+    }
+
+    private fun memoryText(sources: List<PlcSource>): String {
+        val journal = sources.firstOrNull { it.journal == MemoryProgram.JOURNAL } ?: return ""
+        fun last(address: PlcAddress) = sources.firstOrNull { it.address == address }?.let { db.counterReadings(it.id).lastOrNull() }
+        val seconds = last(MemoryProgram.RUN_SECONDS) ?: return ""
+        val entries = db.journal(journal.id)
+        val zone = ZoneId.systemDefault()
+        val periods = MemoryProgram.periods(entries, zone)
+        val lines = mutableListOf(
+            tr("Temps de marche total : ", "Total running time: ") + duration(seconds.value * 1000),
+            tr("Démarrages : ", "Starts: ") + (last(MemoryProgram.STARTS)?.value ?: "-")
+        )
+        MemoryProgram.openStart(entries)?.let { lines += tr("En marche au dernier relevé, depuis ", "Running at the last reading, since ") + it.toString().replace('T', ' ') }
+        val days = onTimePerDay(periods, 0, zone).entries.take(DAYS)
+        if (days.isNotEmpty()) lines += "\n" + tr("Par jour, marches terminées :", "Per day, finished runs:")
+        days.forEach { (day, time) -> lines += "$day   ${duration(time)}" }
+        if (periods.isNotEmpty()) lines += "\n" + tr("Dernières marches :", "Latest runs:")
+        periods.takeLast(RUNS).reversed().forEach { lines += "${startText(it)}  ${duration(it.duration(0))}" + if (it.endExact) "" else tr(" (coupure)", " (power cut)") }
+        return lines.joinToString("\n")
+    }
+
+    private fun exportMemory() = activity.background({
+        db.sources(plcId).firstOrNull { it.journal == MemoryProgram.JOURNAL }?.let { MemoryProgram.periods(db.journal(it.id), ZoneId.systemDefault()) }.orEmpty()
+    }) { result ->
+        val periods = result.getOrDefault(emptyList())
+        if (periods.isEmpty()) return@background activity.toast(tr("Aucune marche terminée à exporter.", "No finished run to export."))
+        activity.saveDocument("plc-running-hours.csv", "text/csv") { output ->
+            val header = listOf(tr("Début", "Start"), tr("Fin", "End"), tr("Durée (s)", "Duration (s)"), tr("Fin par coupure", "Ended by power cut"))
+            CsvWriter.write(output, header, periods.asSequence().map {
+                listOf(formatTime(it.start).take(19), formatTime(it.end!!).take(19), "${it.duration(0) / 1000}", if (it.endExact) tr("non", "no") else tr("oui", "yes"))
+            })
         }
     }
 
@@ -392,6 +476,8 @@ class MachineScreen(activity: MainActivity) : Screen(activity, ScreenId.MACHINE)
     private companion object {
         const val SHOWN = 100
         const val DAYS = 7
+        const val RUNS = 10
+        val CLOCK_TOLERANCE: Duration = Duration.ofMinutes(5)
         val RECORDED = setOf(MemoryArea.INPUTS, MemoryArea.OUTPUTS, MemoryArea.MARKERS)
     }
 }

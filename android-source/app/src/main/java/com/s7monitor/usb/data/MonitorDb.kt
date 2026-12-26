@@ -14,6 +14,7 @@ import com.s7monitor.core.history.JournalLayout
 import com.s7monitor.core.history.PlcEvent
 import com.s7monitor.core.plc.DataType
 import com.s7monitor.core.plc.PlcAddress
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -233,6 +234,11 @@ class MonitorDb(context: Context) : SQLiteOpenHelper(context, "s7_io_history.db"
             PlcRecord(cursor.text("source_name"), cursor.text("plc_time"), cursor.text("value"), cursor.text("unit"), cursor.long("read_at"))
         }
     }
+
+    /** Dated records kept from one journal, by PLC date. */
+    fun journal(sourceId: Long): List<JournalEntry> = readableDatabase.rawQuery(
+        "SELECT plc_time, value FROM plc_record WHERE source_id=? AND plc_time<>'' ORDER BY plc_time, id", arrayOf(sourceId.toString())
+    ).use { cursor -> List(cursor.count) { cursor.moveToNext(); JournalEntry(LocalDateTime.parse(cursor.getString(0), PLC_TIME), cursor.getString(1)) } }
 
     /** Every value kept for a counter, oldest first. Text that is not a whole number is left out. */
     fun counterReadings(sourceId: Long): List<CounterReading> = readableDatabase.rawQuery(

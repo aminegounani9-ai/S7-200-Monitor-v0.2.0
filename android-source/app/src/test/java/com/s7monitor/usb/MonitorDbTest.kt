@@ -86,6 +86,7 @@ class MonitorDbTest {
         assertEquals(listOf(true, false, true, true), listOf("5", "5", "6", "5").map { db.addValue(value, it, 70) })
         assertEquals(listOf("5", "6", "5", "2", "1"), db.records(1).map { it.value })
         assertEquals("2026-01-02 03:04:00", db.records(1).last().plcTime)
+        assertEquals(listOf(JournalEntry(time, "1"), JournalEntry(time.plusDays(1), "2")), db.journal(saved.id))
         db.deleteSource(value.id, withRecords = false)
         assertEquals(5, db.records(1).size)
         db.deleteSource(saved.id, withRecords = true)
