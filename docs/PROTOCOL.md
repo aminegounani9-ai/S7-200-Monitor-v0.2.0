@@ -58,7 +58,7 @@ Three S7 services copy a block out of the CPU: start `1D`, next part `1E`, end `
 |---|---|
 | Requests and answer layout | libnodave: `initUpload`, `doUpload`, `endUpload`, used by its S7-200 test `testPPI.c` |
 | Same requests and block names, reported on CPU 214 and 222 | [open-ppi-bridge](https://github.com/humbertogamez23/open-ppi-bridge). It keeps one header byte as data; libnodave's layout is used here. |
-| Through this adapter, on a CPU 226 CN | The request is understood. The first CPU answered `D209`, block not found. |
+| Through this adapter, on a CPU 226 CN | The request is understood. The first CPU answered `D209`, block not found, and its block list shows it holds no program block. |
 
 The guard accepts only these exact names. The system block `_0B00000A` is refused because it holds the password settings. The end request is always sent, even after an error. A CPU protected by a password refuses, and nothing here works around that.
 

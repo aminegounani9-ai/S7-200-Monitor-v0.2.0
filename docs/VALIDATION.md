@@ -18,7 +18,8 @@ A successful build or a passing simulation is not proof of PLC communication.
 - The CPU identifies itself, and the special memory agrees with the S7-200 manual: the model code in SMB6 is that of a CPU 226, SM0.0 is on, both ports are idle and the scan time is 1 ms.
 - Inputs, outputs, markers and all 10240 bytes of V memory were read, all 0. Nothing was wired, so **no changing value has been seen yet**.
 - RUN/STOP: refused (`8104`). The S7-300 request does not exist on this CPU.
-- Program copy: refused (`D209`, block not found). Either this bench CPU has no user program, or its block has another name. alpha8 asks the CPU for its block list to tell.
+- Program copy: refused (`D209`, block not found). **Explained by alpha8 the same day** (179 requests, 179 answers): the CPU lists 0 OB, 1 DB and 2 system blocks. This bench CPU holds no user program, so there is nothing to copy. To test on a CPU that runs a machine.
+- SMB0 in RUN: bit 7 stays at 1, bits 5 and 6 change, SMW22 is 1. The same samples in STOP are needed before a mode can be deduced.
 
 **Earlier failures the same day** (alpha3 to alpha6): the adapter confirmed the bus configuration but never answered it. The application used the S7-300 settings and did not confirm frames. Fixed in alpha7 with the settings published by mpi-s7.
 
@@ -42,7 +43,7 @@ A successful build or a passing simulation is not proof of PLC communication.
 | AWL import, cross references | Passed on a written sample | - | - | To do with a real export |
 | On and off periods | Passed | Passed | - | To do |
 | History stored by the PLC program | Passed | Passed | - | To do with the real program |
-| Copy of the program block | Passed | Passed | - | Refused: block not found. Cause unknown. |
+| Copy of the program block | Passed | Passed | - | The block list works. The bench CPU has no program to copy. To do on a programmed CPU. |
 | Decoding the program block, restore | Not implemented | | | |
 
 ## First hardware test
